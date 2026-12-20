@@ -2,9 +2,11 @@
 
 **Status:** Initial implementation plan, checked against current Debian documentation on 2026-12-20.
 
-## Goal
+## Goal and compatibility contract
 
 Build a small, original desktop shell for Debian. Do not install or reskin a complete desktop environment. Do not bundle normal user apps. Keep hardware control in the correct system services and make Mist the small interface that users see.
+
+The compatibility goal is broad support for computers that Debian 13 can boot with a functioning Wayland graphics stack. Core login and shell behavior must not assume a laptop-only feature: missing battery, Bluetooth, backlight, or audio hardware should be reported as unavailable rather than crashing. Device-specific controls can only be marked working after interaction tests on representative hardware; no software can promise support for every PC, GPU, firmware, or peripheral. `bin/mist-doctor` provides a read-only inventory to help identify capabilities on a live system, not a compatibility guarantee.
 
 ## Current platform facts
 
@@ -26,12 +28,12 @@ Build a small, original desktop shell for Debian. Do not install or reskin a com
 ## Build order and status
 
 1. **Shell foundation — started:** GTK4 panel, clock, and quick-controls panel exist. The project has not yet been run on a real Wayland session.
-2. **Basic service controls — implemented, hardware test pending:** Wi-Fi and Bluetooth radio switches use system D-Bus APIs; battery state uses UPower; sound status and volume use WirePlumber's `wpctl` tool.
-3. **Network use — not complete:** show nearby Wi-Fi networks, join secured and open networks, handle hidden networks, forget saved networks, and report connection errors. Secrets must never be placed in command-line arguments or logs.
-4. **Bluetooth use — not complete:** scan, pair, confirm passkeys, connect, disconnect, and forget devices through BlueZ's supported agent and device APIs.
-5. **Desktop session — not complete:** installable Wayland session, safe login screen, lock screen, logout, power actions, idle behavior, and recovery route.
-6. **Desktop features — not complete:** app launcher, window/workspace controls, display management, touchpad/keyboard settings, notification daemon, accessibility, file chooser/portal behavior, and removable devices.
-7. **Packaging and verification — not complete:** minimal package set, install/uninstall instructions, tests, and hardware tests against the actual PC and laptop.
+2. **Basic service controls — implemented, hardware test pending:** Wi-Fi and Bluetooth radio switches use system D-Bus APIs; wired interface state and Wi-Fi profiles use libnm; battery state uses UPower; sound status and volume use WirePlumber's `wpctl` tool.
+3. **Network use — partly implemented:** scan and show visible Wi-Fi networks; connect to open, WPA/WPA2 personal, and WPA3-SAE personal networks through libnm; manually join hidden versions of those networks. WPA3 transition APs use the PSK profile when available. The UI can reconnect to a matching saved profile without re-entering its secret, and list/forget saved profiles without displaying secrets. PEAP/MSCHAPv2 and TTLS/PAP enterprise modes are supported with mandatory CA-certificate validation; EAP-TLS, other enterprise methods, WEP, and target-device testing remain. Unit tests cover list classification, mocked scan callback/signature, WPA2/WPA3 and PEAP enterprise profile construction, saved-profile reuse/deletion, and hidden network profiles; the actual libnm flow has not run here.
+4. **Bluetooth use — partly delegated:** the shell controls the radio through BlueZ and opens Debian's Blueman utility for scan/pair/connect/remove operations. Mist does not implement its own BlueZ pairing agent or device list; test the utility integration and pairing on target hardware.
+5. **Desktop session — started:** installer, Wayland session entry, greetd example, lock, logout, and power actions exist. Test login and recovery on a clean Debian machine before general use.
+6. **Desktop features — partly delegated:** app launcher, compositor/workspaces, notification daemon, brightness slider, and basic controls exist. Installer membership in Debian's `video` group supports brightness-udev permissions after relogin. The default labwc config maps standard XF86 volume/mute/mic-mute and brightness keys; brightness hotkeys use a helper clamped to 5–100%. Mist launches wdisplays and pavucontrol for display and audio settings. It does not show the active workspace or provide touchpad/keyboard settings, accessibility, file chooser/portal behavior, or removable-device management. These integrations remain untested.
+7. **Packaging and verification — started:** a Debian 13 installer, runtime package list, recovery guide, and basic Wi-Fi unit tests exist. Uninstall support, full tests, and hardware tests against the actual PC and laptop remain.
 
 Do not call Mist complete until every applicable item in `DESKTOP_FEATURE_CHECKLIST.md` has passed on the target hardware. The current sandbox has no GTK Python bindings and no target hardware, so it cannot validate the graphical session or device controls.
 
@@ -52,7 +54,11 @@ Do not call Mist complete until every applicable item in `DESKTOP_FEATURE_CHECKL
 - [Debian GTK4 Layer Shell package](https://packages.debian.org/trixie/gtk4-layer-shell-examples)
 - [GTK4 Layer Shell upstream documentation](https://wmww.github.io/gtk4-layer-shell/gtk4-layer-shell-GTK4-Layer-Shell.html)
 - [Debian greetd package](https://packages.debian.org/trixie/greetd)
+- [Debian greetd configuration manual](https://manpages.debian.org/trixie/greetd/greetd.5.en.html)
 - [Debian gtkgreet package](https://packages.debian.org/trixie/gtkgreet)
+- [Debian gtkgreet manual](https://manpages.debian.org/trixie/gtkgreet/gtkgreet.1.en.html)
+- [Debian labwc manual](https://manpages.debian.org/trixie/labwc/labwc.1.en.html)
+- [Debian PAM environment manual](https://manpages.debian.org/trixie/libpam-modules/pam_env.conf.5.en.html)
 - [greetd usage guide](https://man.sr.ht/~kennylevinsen/greetd/)
 - [NetworkManager D-Bus API](https://networkmanager.dev/docs/api/latest/)
 - [BlueZ D-Bus documentation](https://github.com/bluez/bluez/tree/master/doc)

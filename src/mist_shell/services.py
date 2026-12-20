@@ -32,6 +32,12 @@ class AudioStatus:
     muted: bool
 
 
+@dataclass(frozen=True)
+class BrightnessStatus:
+    percent: int
+    device: str
+
+
 class SystemServices:
     """Read and control basic system state through supported system APIs."""
 
@@ -147,6 +153,32 @@ class SystemServices:
             GLib.Variant("b", enabled),
         )
 
+    @staticmethod
+    def open_utility(name: str) -> None:
+        """Open one of Mist's fixed, packaged hardware-settings utilities."""
+        commands = {
+            "bluetooth": ("blueman-manager", "Bluetooth device manager"),
+            "display": ("wdisplays", "Display settings"),
+            "audio": ("pavucontrol", "Audio settings"),
+        }
+        if name not in commands:
+            raise ValueError("Unknown settings utility")
+        command, title = commands[name]
+        binary = shutil.which(command)
+        if not binary:
+            raise ServiceUnavailable(f"{title} is not installed")
+        try:
+            subprocess.Popen(
+                [binary],
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                start_new_session=True,
+                env={**os.environ, "PATH": "/usr/bin:/bin"},
+            )
+        except (OSError, subprocess.SubprocessError) as exc:
+            raise ServiceUnavailable(str(exc)) from exc
+
     def battery_status(self) -> BatteryStatus | None:
         path = "/org/freedesktop/UPower/devices/DisplayDevice"
         try:
@@ -174,6 +206,42 @@ class SystemServices:
             6: "Pending discharge",
         }.get(state_value, "Unknown")
         return BatteryStatus(percent=max(0, min(100, round(percentage))), state=state)
+
+    def brightness_status(self) -> BrightnessStatus:
+        output = self._run_brightnessctl("-m", "-c", "backlight")
+        fields = output.split(",")
+        if len(fields) < 5:
+            raise ServiceUnavailable("Display brightness is not available")
+        try:
+            percent = int(fields[3].strip().rstrip("%"))
+        except ValueError as exc:
+            raise ServiceUnavailable("Display brightness could not be read") from exc
+        if not 0 <= percent <= 100:
+            raise ServiceUnavailable("Display brightness returned an invalid value")
+        return BrightnessStatus(percent=percent, device=fields[0].strip())
+
+    def set_brightness(self, percent: int) -> None:
+        if not 5 <= percent <= 100:
+            raise ValueError("Brightness must be between 5 and 100 percent")
+        self._run_brightnessctl("-c", "backlight", "set", f"{percent}%")
+
+    @staticmethod
+    def _run_brightnessctl(*arguments: str) -> str:
+        binary = shutil.which("brightnessctl")
+        if not binary:
+            raise ServiceUnavailable("brightnessctl is not installed")
+        try:
+            result = subprocess.run(
+                [binary, *arguments],
+                check=True,
+                capture_output=True,
+                text=True,
+                timeout=3,
+                env={**os.environ, "PATH": "/usr/bin:/bin", "LC_ALL": "C"},
+            )
+        except (OSError, subprocess.SubprocessError) as exc:
+            raise ServiceUnavailable(str(exc)) from exc
+        return result.stdout.strip()
 
     def audio_status(self) -> AudioStatus:
         output = self._run_wpctl("get-volume", "@DEFAULT_AUDIO_SINK@")

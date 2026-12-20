@@ -1,0 +1,23 @@
+#!/bin/sh
+set -eu
+
+case "${1:-}" in
+    up|down) direction=$1 ;;
+    *) echo "Usage: mist-brightness up|down" >&2; exit 2 ;;
+esac
+
+command -v brightnessctl >/dev/null 2>&1 || exit 0
+status=$(brightnessctl -m -c backlight 2>/dev/null) || exit 0
+percent=$(printf '%s\n' "$status" | cut -d, -f4 | tr -d '%')
+case "$percent" in
+    ''|*[!0-9]*) exit 0 ;;
+esac
+
+if [ "$direction" = up ]; then
+    target=$((percent + 5))
+    [ "$target" -le 100 ] || target=100
+else
+    target=$((percent - 5))
+    [ "$target" -ge 5 ] || target=5
+fi
+brightnessctl -c backlight set "${target}%"

@@ -1,0 +1,6 @@
+# Mist's greetd session stack, based on Debian's greetd PAM policy.
+auth include greetd
+account include greetd
+session required pam_env.so conffile=/etc/greetd/mist-wayland.pam_env.conf
+session include greetd
+password include greetd
