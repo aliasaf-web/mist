@@ -153,6 +153,38 @@ class SystemServices:
             GLib.Variant("b", enabled),
         )
 
+    def notifications_do_not_disturb(self) -> bool:
+        modes = self._run_makoctl("mode")
+        return "do-not-disturb" in modes.split()
+
+    def set_notifications_do_not_disturb(self, enabled: bool) -> None:
+        if not isinstance(enabled, bool):
+            raise ValueError("Notification mode must be enabled or disabled")
+        operation = "-a" if enabled else "-r"
+        self._run_makoctl("mode", operation, "do-not-disturb")
+
+    @staticmethod
+    def notification_history() -> str:
+        return SystemServices._run_makoctl("history")[:65536]
+
+    @staticmethod
+    def _run_makoctl(*arguments: str) -> str:
+        binary = shutil.which("makoctl")
+        if not binary:
+            raise ServiceUnavailable("Mako's makoctl command is not installed")
+        try:
+            result = subprocess.run(
+                [binary, *arguments],
+                check=True,
+                capture_output=True,
+                text=True,
+                timeout=3,
+                env={**os.environ, "PATH": "/usr/bin:/bin", "LC_ALL": "C"},
+            )
+        except (OSError, subprocess.SubprocessError) as exc:
+            raise ServiceUnavailable(str(exc)) from exc
+        return result.stdout.strip()
+
     @staticmethod
     def open_utility(name: str) -> None:
         """Open one of Mist's fixed, packaged hardware-settings utilities."""

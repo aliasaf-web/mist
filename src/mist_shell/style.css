@@ -120,3 +120,29 @@
   padding: 10px 12px;
   font-size: 12px;
 }
+
+/* Keep keyboard focus visible against the dark controls and backgrounds. */
+button:focus,
+checkbutton:focus,
+entry:focus,
+searchentry:focus,
+scale:focus,
+listbox row:focus {
+  outline-color: #f4c95d;
+  outline-style: solid;
+  outline-width: 3px;
+  outline-offset: 2px;
+}
+
+.large-text,
+.large-text * {
+  font-size: 17px;
+}
+
+.large-text .brand {
+  font-size: 20px;
+}
+
+.large-text .quick-title {
+  font-size: 24px;
+}

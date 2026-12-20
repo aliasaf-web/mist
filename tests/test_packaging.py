@@ -63,6 +63,19 @@ class SessionPackagingTests(unittest.TestCase):
         installer = (ROOT / "install.sh").read_text()
         self.assertIn('"$REPO_ROOT/bin/mist-brightness" /usr/bin/mist-brightness', installer)
 
+    def test_keyboard_accessibility_has_visible_focus_and_app_search_focus(self):
+        stylesheet = (ROOT / "src/mist_shell/style.css").read_text()
+        shell = (ROOT / "src/mist_shell/main.py").read_text()
+        self.assertIn("button:focus", stylesheet)
+        self.assertIn("outline-color: #f4c95d", stylesheet)
+        self.assertIn('popover.connect("notify::visible", self._apps_popover_visibility_changed)', shell)
+        self.assertIn("self.apps_search.grab_focus()", shell)
+
+    def test_mako_config_enables_bounded_history_and_do_not_disturb_mode(self):
+        config = (ROOT / "config/mako/config").read_text()
+        self.assertIn("max-history=100", config)
+        self.assertIn("[mode=do-not-disturb]\ninvisible=1", config)
+
     def test_runtime_dependencies_include_small_device_settings_tools(self):
         packages = (ROOT / "debian/mist-runtime-packages.txt").read_text().splitlines()
         packages = {line.strip() for line in packages if line.strip() and not line.lstrip().startswith("#")}
@@ -72,6 +85,8 @@ class SessionPackagingTests(unittest.TestCase):
         installer = (ROOT / "install.sh").read_text()
         self.assertIn('"$REPO_ROOT/src/mist_shell/network.py" /usr/lib/mist/mist_shell/network.py', installer)
         self.assertIn('"$REPO_ROOT/src/mist_shell/doctor.py" /usr/lib/mist/mist_shell/doctor.py', installer)
+        self.assertIn('"$REPO_ROOT/src/mist_shell/preferences.py" /usr/lib/mist/mist_shell/preferences.py', installer)
+        self.assertIn('"$REPO_ROOT/src/mist_shell/power.py" /usr/lib/mist/mist_shell/power.py', installer)
         self.assertIn('"$REPO_ROOT/bin/mist-doctor" /usr/bin/mist-doctor', installer)
         self.assertIn('"$REPO_ROOT/packaging/pam/mist-wayland" /etc/pam.d/mist-wayland', installer)
         self.assertIn("GREETER_USER=_greetd", installer)
