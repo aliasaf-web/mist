@@ -65,7 +65,9 @@ class MistShell(Gtk.Application):
         self.high_contrast_enabled = load_high_contrast()
         self.low_battery_alert = LowBatteryAlert()
         self.large_text_toggle: Gtk.CheckButton | None = None
+        self.large_text_handler_id: int | None = None
         self.high_contrast_toggle: Gtk.CheckButton | None = None
+        self.high_contrast_handler_id: int | None = None
         self.dnd_toggle: Gtk.CheckButton | None = None
         self.dnd_handler_id: int | None = None
         self.notification_history_dialog: Gtk.Dialog | None = None
@@ -116,13 +118,25 @@ class MistShell(Gtk.Application):
             )
 
     def _large_text_toggled(self, toggle: Gtk.CheckButton) -> None:
-        self.large_text_enabled = toggle.get_active()
-        self._apply_large_text()
+        enabled = toggle.get_active()
         try:
-            save_large_text(self.large_text_enabled)
+            save_large_text(enabled)
         except PreferenceError as exc:
+            self._restore_toggle(toggle, self.large_text_handler_id, self.large_text_enabled)
             if self.error_label is not None:
                 self.error_label.set_text(str(exc))
+            return
+        self.large_text_enabled = enabled
+        self._apply_large_text()
+
+    def _restore_toggle(
+        self, toggle: Gtk.CheckButton, handler_id: int | None, previous_value: bool
+    ) -> None:
+        if handler_id is not None:
+            toggle.handler_block(handler_id)
+        toggle.set_active(previous_value)
+        if handler_id is not None:
+            toggle.handler_unblock(handler_id)
 
     def _apply_large_text(self) -> None:
         for window in (self.panel, self.quick_panel):
@@ -136,13 +150,16 @@ class MistShell(Gtk.Application):
             self.panel.set_default_size(900, 72 if self.large_text_enabled else 54)
 
     def _high_contrast_toggled(self, toggle: Gtk.CheckButton) -> None:
-        self.high_contrast_enabled = toggle.get_active()
-        self._apply_high_contrast()
+        enabled = toggle.get_active()
         try:
-            save_high_contrast(self.high_contrast_enabled)
+            save_high_contrast(enabled)
         except PreferenceError as exc:
+            self._restore_toggle(toggle, self.high_contrast_handler_id, self.high_contrast_enabled)
             if self.error_label is not None:
                 self.error_label.set_text(str(exc))
+            return
+        self.high_contrast_enabled = enabled
+        self._apply_high_contrast()
 
     def _apply_high_contrast(self) -> None:
         for window in (self.panel, self.quick_panel):
@@ -373,13 +390,15 @@ class MistShell(Gtk.Application):
         self.large_text_toggle = Gtk.CheckButton(label="Larger text")
         self.large_text_toggle.set_tooltip_text("Increase text size across Mist")
         self.large_text_toggle.set_active(self.large_text_enabled)
-        self.large_text_toggle.connect("toggled", self._large_text_toggled)
+        self.large_text_handler_id = self.large_text_toggle.connect("toggled", self._large_text_toggled)
         content.append(self.large_text_toggle)
 
         self.high_contrast_toggle = Gtk.CheckButton(label="High contrast")
         self.high_contrast_toggle.set_tooltip_text("Use stronger contrast in Mist's shell controls")
         self.high_contrast_toggle.set_active(self.high_contrast_enabled)
-        self.high_contrast_toggle.connect("toggled", self._high_contrast_toggled)
+        self.high_contrast_handler_id = self.high_contrast_toggle.connect(
+            "toggled", self._high_contrast_toggled
+        )
         content.append(self.high_contrast_toggle)
 
         self.dnd_toggle = Gtk.CheckButton(label="Do not disturb")

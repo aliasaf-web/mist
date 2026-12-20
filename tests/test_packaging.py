@@ -72,6 +72,8 @@ class SessionPackagingTests(unittest.TestCase):
         self.assertIn("self.apps_search.grab_focus()", shell)
         self.assertIn('Gtk.CheckButton(label="High contrast")', shell)
         self.assertIn(".high-contrast .panel", stylesheet)
+        self.assertIn("self._restore_toggle(toggle, self.large_text_handler_id", shell)
+        self.assertIn("self._restore_toggle(toggle, self.high_contrast_handler_id", shell)
 
     def test_mako_config_enables_bounded_history_and_do_not_disturb_mode(self):
         config = (ROOT / "config/mako/config").read_text()
