@@ -6,6 +6,7 @@ from __future__ import annotations
 import ctypes
 import ctypes.util
 import sys
+from dataclasses import replace
 import threading
 from datetime import datetime
 from pathlib import Path
@@ -392,7 +393,7 @@ class MistShell(Gtk.Application):
         content.set_margin_start(18)
         content.set_margin_end(18)
 
-        intro = Gtk.Label(label="Choose a network. Mist supports open and WPA personal networks, including WPA3 personal.")
+        intro = Gtk.Label(label="Choose a network. Mist supports open, personal, and selected enterprise Wi-Fi modes.")
         intro.set_wrap(True)
         intro.set_xalign(0)
         intro.add_css_class("muted")
@@ -559,20 +560,77 @@ class MistShell(Gtk.Application):
             "Open network",
             "WPA / WPA2 Personal",
             "WPA3 Personal (SAE)",
+            "Enterprise (PEAP / MSCHAPv2)",
+            "Enterprise (TTLS / PAP)",
         ])
         security_mode.set_tooltip_text("Choose the security used by the hidden network")
         content.append(security_mode)
         password_entry = Gtk.PasswordEntry()
         password_entry.set_placeholder_text("Wi-Fi password")
         password_entry.set_sensitive(False)
-        security_mode.connect(
-            "notify::selected",
-            lambda dropdown, _pspec: password_entry.set_sensitive(dropdown.get_selected() != 0),
-        )
         content.append(password_entry)
-        dialog.connect("response", self._hidden_wifi_response, ssid_entry, security_mode, password_entry)
+        enterprise_fields, identity_entry, eap_mode, ca_certificate_entry = self._build_enterprise_fields(content, dialog)
+        enterprise_fields.set_visible(False)
+
+        def update_security_fields(dropdown: Gtk.DropDown, _pspec=None) -> None:
+            selected = dropdown.get_selected()
+            password_entry.set_sensitive(selected != 0)
+            enterprise_fields.set_visible(selected in (3, 4))
+
+        security_mode.connect("notify::selected", update_security_fields)
+        dialog.connect(
+            "response", self._hidden_wifi_response, ssid_entry, security_mode, password_entry,
+            identity_entry, eap_mode, ca_certificate_entry,
+        )
         dialog.present()
         ssid_entry.grab_focus()
+
+    def _build_enterprise_fields(
+        self, parent: Gtk.Box, dialog: Gtk.Dialog
+    ) -> tuple[Gtk.Box, Gtk.Entry, Gtk.DropDown, Gtk.Entry]:
+        fields = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+        identity = Gtk.Entry()
+        identity.set_placeholder_text("Enterprise username / identity")
+        fields.append(identity)
+        eap_mode = Gtk.DropDown.new_from_strings([
+            "PEAP with MSCHAPv2",
+            "TTLS with PAP",
+        ])
+        fields.append(eap_mode)
+        certificate_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        certificate = Gtk.Entry()
+        certificate.set_hexpand(True)
+        certificate.set_placeholder_text("CA certificate file path")
+        certificate_row.append(certificate)
+        browse = Gtk.Button(label="Browse…")
+        browse.add_css_class("small-button")
+        browse.connect("clicked", self._browse_ca_certificate, dialog, certificate)
+        certificate_row.append(browse)
+        fields.append(certificate_row)
+        parent.append(fields)
+        return fields, identity, eap_mode, certificate
+
+    def _browse_ca_certificate(
+        self, _button: Gtk.Button, parent: Gtk.Dialog, entry: Gtk.Entry
+    ) -> None:
+        chooser = Gtk.FileChooserNative.new(
+            "Choose the network certificate authority",
+            parent,
+            Gtk.FileChooserAction.OPEN,
+            "Choose",
+            "Cancel",
+        )
+        chooser.connect("response", self._ca_certificate_selected, entry)
+        chooser.show()
+
+    def _ca_certificate_selected(
+        self, chooser: Gtk.FileChooserNative, response: int, entry: Gtk.Entry
+    ) -> None:
+        if response == Gtk.ResponseType.ACCEPT:
+            file = chooser.get_file()
+            if file is not None and file.get_path():
+                entry.set_text(file.get_path())
+        chooser.hide()
 
     def _hidden_wifi_response(
         self,
@@ -581,18 +639,23 @@ class MistShell(Gtk.Application):
         ssid_entry: Gtk.Entry,
         security_mode: Gtk.DropDown,
         password_entry: Gtk.PasswordEntry,
+        identity_entry: Gtk.Entry,
+        eap_mode: Gtk.DropDown,
+        ca_certificate_entry: Gtk.Entry,
     ) -> None:
         ssid = ssid_entry.get_text()
         password = password_entry.get_text()
         security_index = security_mode.get_selected()
-        security_type = {0: "open", 1: "wpa-psk", 2: "sae"}.get(security_index)
+        security_type = {0: "open", 1: "wpa-psk", 2: "sae", 3: "wpa-eap", 4: "wpa-eap"}.get(security_index)
         if security_type is None:
+            dialog.close()
             return
         is_secured = security_type != "open"
+        eap_method, phase2_auth = ("ttls", "pap") if security_index == 4 else ("peap", "mschapv2")
+        identity = identity_entry.get_text()
+        ca_path = ca_certificate_entry.get_text()
         dialog.close()
-        if response != Gtk.ResponseType.ACCEPT:
-            return
-        if self.network_manager is None:
+        if response != Gtk.ResponseType.ACCEPT or self.network_manager is None:
             return
         try:
             network = WifiNetwork(
@@ -604,12 +667,14 @@ class MistShell(Gtk.Application):
                 access_point_path="",
                 device_path=self.network_manager.first_wifi_device_path(),
                 security_type=security_type,
+                eap_method=eap_method,
+                phase2_auth=phase2_auth,
             )
         except (NetworkError, GLib.Error) as exc:
             if self.wifi_message is not None:
                 self.wifi_message.set_text(f"Could not connect: {exc}")
             return
-        self._connect_wifi(network, password)
+        self._connect_wifi(network, password, identity, ca_path)
 
     def _scan_wifi(self, _button: Gtk.Button) -> None:
         if self.wifi_message is None:
@@ -681,30 +746,64 @@ class MistShell(Gtk.Application):
         content.set_margin_bottom(16)
         content.set_margin_start(20)
         content.set_margin_end(20)
-        label = Gtk.Label(label=f"Enter the password for {network.ssid}.")
+        if network.security_type == "wpa-eap":
+            label = Gtk.Label(
+                label=f"Enter your enterprise credentials for {network.ssid}. "
+                "A trusted CA certificate is required to validate the network server."
+            )
+        else:
+            label = Gtk.Label(label=f"Enter the password for {network.ssid}.")
         label.set_xalign(0)
+        label.set_wrap(True)
         content.append(label)
         entry = Gtk.PasswordEntry()
         entry.set_placeholder_text("Wi-Fi password")
         content.append(entry)
-        dialog.connect("response", self._wifi_password_response, network, entry)
+        identity_entry = None
+        eap_mode = None
+        ca_certificate_entry = None
+        if network.security_type == "wpa-eap":
+            _fields, identity_entry, eap_mode, ca_certificate_entry = self._build_enterprise_fields(content, dialog)
+        dialog.connect(
+            "response", self._wifi_password_response, network, entry,
+            identity_entry, eap_mode, ca_certificate_entry,
+        )
         dialog.present()
-        entry.grab_focus()
+        (identity_entry or entry).grab_focus()
 
     def _wifi_password_response(
-        self, dialog: Gtk.Dialog, response: int, network: WifiNetwork, entry: Gtk.PasswordEntry
+        self,
+        dialog: Gtk.Dialog,
+        response: int,
+        network: WifiNetwork,
+        entry: Gtk.PasswordEntry,
+        identity_entry: Gtk.Entry | None,
+        eap_mode: Gtk.DropDown | None,
+        ca_certificate_entry: Gtk.Entry | None,
     ) -> None:
         password = entry.get_text()
+        identity = identity_entry.get_text() if identity_entry is not None else ""
+        ca_path = ca_certificate_entry.get_text() if ca_certificate_entry is not None else ""
+        if network.security_type == "wpa-eap" and eap_mode is not None:
+            network = replace(
+                network,
+                eap_method="peap" if eap_mode.get_selected() == 0 else "ttls",
+                phase2_auth="mschapv2" if eap_mode.get_selected() == 0 else "pap",
+            )
         dialog.close()
         if response == Gtk.ResponseType.ACCEPT:
-            self._connect_wifi(network, password)
+            self._connect_wifi(network, password, identity, ca_path)
 
-    def _connect_wifi(self, network: WifiNetwork, password: str) -> None:
+    def _connect_wifi(
+        self, network: WifiNetwork, password: str, identity: str = "", ca_path: str = ""
+    ) -> None:
         if self.network_manager is None or self.wifi_message is None:
             return
         self.wifi_message.set_text(f"Connecting to {network.ssid}…")
         try:
-            self.network_manager.connect_async(network, password, self._wifi_connection_finished)
+            self.network_manager.connect_async(
+                network, password, self._wifi_connection_finished, identity, ca_path
+            )
         except (GLib.Error, NetworkError, RuntimeError, TypeError, ValueError) as exc:
             self.wifi_message.set_text(f"Could not connect: {exc}")
 

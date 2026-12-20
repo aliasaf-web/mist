@@ -4,8 +4,10 @@ from __future__ import annotations
 
 import importlib
 import sys
+import tempfile
 import types
 import unittest
+from pathlib import Path
 from types import SimpleNamespace
 
 
@@ -111,11 +113,12 @@ class NetworkListTests(unittest.TestCase):
         repository.NM = SimpleNamespace(
             **{
                 "80211ApFlags": SimpleNamespace(PRIVACY=1),
-                "80211ApSecurityFlags": SimpleNamespace(KEY_MGMT_PSK=0x100, KEY_MGMT_SAE=0x200),
+                "80211ApSecurityFlags": SimpleNamespace(KEY_MGMT_PSK=0x100, KEY_MGMT_SAE=0x200, KEY_MGMT_802_1X=0x400),
                 "SimpleConnection": SimpleNamespace(new=lambda: _FakeConnection()),
                 "SettingConnection": setting_type,
                 "SettingWireless": setting_type,
                 "SettingWirelessSecurity": setting_type,
+                "Setting8021x": setting_type,
                 "SettingIP4Config": setting_type,
                 "SettingIP6Config": setting_type,
             }
@@ -183,6 +186,104 @@ class NetworkListTests(unittest.TestCase):
             "enp3s0": "Connecting",
         })
 
+    def test_enterprise_profile_requires_ca_and_builds_peap_mschapv2(self):
+        with tempfile.TemporaryDirectory() as directory:
+            ca_file = Path(directory) / "enterprise CA.pem"
+            ca_file.write_text("test certificate placeholder")
+            device = _Device([], path="/wifi-device")
+            profile = _FakeConnection()
+            calls = []
+            original_new = self.network_module.NM.SimpleConnection.new
+            self.network_module.NM.SimpleConnection.new = lambda: profile
+            try:
+                controller = self.network_module.NetworkManagerController.__new__(
+                    self.network_module.NetworkManagerController
+                )
+                controller.client = SimpleNamespace(
+                    get_object_by_path=lambda path: device if path == device.path else None,
+                    get_connections=lambda: [],
+                    add_and_activate_connection_async=lambda *arguments: calls.append(arguments),
+                )
+                network = self.network_module.WifiNetwork(
+                    ssid="Campus", signal=80, secure=True, supported=True,
+                    active=False, access_point_path="/ap", device_path=device.path,
+                    security_type="wpa-eap", eap_method="peap", phase2_auth="mschapv2",
+                )
+                # Visible APs must still resolve to a libnm object.
+                controller.client.get_object_by_path = lambda path: device if path == device.path else _AccessPoint(b"Campus", 80) if path == "/ap" else None
+                results = []
+                controller.connect_async(network, "student-password", results.append, "student@example.edu", str(ca_file))
+            finally:
+                self.network_module.NM.SimpleConnection.new = original_new
+
+            self.assertEqual(results, [])
+            self.assertEqual(len(calls), 1)
+            security = next(
+                setting for setting in profile.settings
+                if setting.properties.get("key-mgmt") == "wpa-eap"
+            )
+            self.assertEqual(security.properties, {"key-mgmt": "wpa-eap"})
+            enterprise = next(
+                setting for setting in profile.settings
+                if setting.properties.get("eap") == ["peap"]
+            )
+            self.assertEqual(enterprise.properties["identity"], "student@example.edu")
+            self.assertEqual(enterprise.properties["password"], "student-password")
+            self.assertEqual(enterprise.properties["phase2-auth"], "mschapv2")
+            expected_ca = ca_file.resolve().as_uri().encode("utf-8") + b"\0"
+            self.assertEqual(enterprise.properties["ca-cert"].get_data(), expected_ca)
+
+    def test_enterprise_profile_rejects_missing_ca_certificate(self):
+        device = _Device([], path="/wifi-device")
+        calls = []
+        controller = self.network_module.NetworkManagerController.__new__(
+            self.network_module.NetworkManagerController
+        )
+        controller.client = SimpleNamespace(
+            get_object_by_path=lambda path: device if path == device.path else _AccessPoint(b"Campus", 80),
+            get_connections=lambda: [],
+            add_and_activate_connection_async=lambda *arguments: calls.append(arguments),
+        )
+        network = self.network_module.WifiNetwork(
+            ssid="Campus", signal=80, secure=True, supported=True,
+            active=False, access_point_path="/ap", device_path=device.path,
+            security_type="wpa-eap",
+        )
+        errors = []
+        controller.connect_async(network, "password", errors.append, "student", "/missing/ca.pem")
+        self.assertEqual(calls, [])
+        self.assertEqual(len(errors), 1)
+        self.assertIn("CA certificate", errors[0])
+
+    def test_saved_profile_reconnects_without_reentering_password(self):
+        ap = _AccessPoint(b"Home", 70, rsn=0x100, path="/home-ap")
+        device = _Device([ap], path="/wifi-device")
+        saved = SimpleNamespace(
+            get_setting_wireless=lambda: SimpleNamespace(get_ssid=lambda: _Bytes(b"Home")),
+            get_setting_wireless_security=lambda: SimpleNamespace(get_key_mgmt=lambda: "wpa-psk"),
+        )
+        activation_calls = []
+        added_calls = []
+        controller = self.network_module.NetworkManagerController.__new__(
+            self.network_module.NetworkManagerController
+        )
+        controller.client = SimpleNamespace(
+            get_object_by_path={device.path: device, ap.path: ap}.get,
+            get_connections=lambda: [saved],
+            activate_connection_async=lambda *arguments: activation_calls.append(arguments),
+            add_and_activate_connection_async=lambda *arguments: added_calls.append(arguments),
+        )
+        network = self.network_module.WifiNetwork(
+            ssid="Home", signal=70, secure=True, supported=True,
+            active=False, access_point_path=ap.path, device_path=device.path,
+        )
+        results = []
+        controller.connect_async(network, "", results.append)
+        self.assertEqual(len(activation_calls), 1)
+        self.assertIs(activation_calls[0][0], saved)
+        self.assertEqual(added_calls, [])
+        self.assertEqual(results, [])
+
     def test_lists_saved_wifi_profiles_without_exposing_secrets(self):
         saved_setting = SimpleNamespace(
             get_uuid=lambda: "profile-uuid",
@@ -246,18 +347,21 @@ class NetworkListTests(unittest.TestCase):
             _AccessPoint(b"Enterprise", 90, rsn=0x400, path="/enterprise"),
             _AccessPoint(b"WPA3", 82, rsn=0x200, path="/wpa3"),
             _AccessPoint(b"Transition", 78, rsn=0x300, path="/transition"),
+            _AccessPoint(b"Unknown enterprise", 70, rsn=0x800, path="/unknown"),
             _AccessPoint(b"Legacy WEP", 30, flags=1, path="/wep"),
         ]
         networks = self.controller_for([_Device(aps)]).list_networks()
         by_ssid = {network.ssid: network for network in networks}
 
-        self.assertEqual(set(by_ssid), {"Open", "Personal", "Enterprise", "WPA3", "Transition", "Legacy WEP"})
+        self.assertEqual(set(by_ssid), {"Open", "Personal", "Enterprise", "WPA3", "Transition", "Unknown enterprise", "Legacy WEP"})
         self.assertFalse(by_ssid["Open"].secure)
         self.assertTrue(by_ssid["Open"].supported)
         self.assertTrue(by_ssid["Personal"].secure)
         self.assertTrue(by_ssid["Personal"].supported)
         self.assertTrue(by_ssid["Enterprise"].secure)
-        self.assertFalse(by_ssid["Enterprise"].supported)
+        self.assertTrue(by_ssid["Enterprise"].supported)
+        self.assertEqual(by_ssid["Enterprise"].security_type, "wpa-eap")
+        self.assertFalse(by_ssid["Unknown enterprise"].supported)
         self.assertTrue(by_ssid["WPA3"].supported)
         self.assertEqual(by_ssid["WPA3"].security_type, "sae")
         self.assertTrue(by_ssid["Transition"].supported)
@@ -267,7 +371,7 @@ class NetworkListTests(unittest.TestCase):
 
     def test_prefers_supported_duplicate_and_preserves_ssid_spaces(self):
         weak = _AccessPoint(b" Cafe ", 20, path="/weak")
-        strong_unsupported = _AccessPoint(b" Cafe ", 90, rsn=0x400, path="/enterprise")
+        strong_unsupported = _AccessPoint(b" Cafe ", 90, rsn=0x800, path="/unsupported")
         supported = _AccessPoint(b" Cafe ", 55, rsn=0x100, path="/personal")
         active = _AccessPoint(b"Active", 40, path="/active")
         device = _Device([weak, strong_unsupported, supported, active], active=active)

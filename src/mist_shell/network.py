@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import uuid
+import os
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Callable
 
 import gi
@@ -27,6 +29,8 @@ class WifiNetwork:
     access_point_path: str
     device_path: str
     security_type: str = "wpa-psk"
+    eap_method: str = "peap"
+    phase2_auth: str = "mschapv2"
 
 
 @dataclass(frozen=True)
@@ -107,14 +111,21 @@ class NetworkManagerController:
                 supports_psk = bool(combined_security & int(security_flags.KEY_MGMT_PSK))
                 sae_flag = int(getattr(security_flags, "KEY_MGMT_SAE", 0))
                 supports_sae = bool(sae_flag and combined_security & sae_flag)
-                # WPA2/WPA3 transition networks accept PSK and should use that
-                # profile for maximum compatibility. SAE-only APs need PMF.
-                security_type = "wpa-psk" if supports_psk else "sae" if supports_sae else "unsupported"
+                eap_flag = int(getattr(security_flags, "KEY_MGMT_802_1X", 0))
+                supports_eap = bool(eap_flag and combined_security & eap_flag)
+                # Prefer broadly compatible WPA-PSK for transition APs; WPA3
+                # SAE-only and enterprise APs get their own authentication path.
+                security_type = (
+                    "wpa-psk" if supports_psk else
+                    "sae" if supports_sae else
+                    "wpa-eap" if supports_eap else
+                    "unsupported"
+                )
                 network = WifiNetwork(
                     ssid=ssid,
                     signal=int(ap.get_strength()),
                     secure=secure,
-                    supported=(not secure or supports_psk or supports_sae),
+                    supported=(not secure or supports_psk or supports_sae or supports_eap),
                     active=ap.get_path() == active_path,
                     access_point_path=ap.get_path(),
                     device_path=device.get_path(),
@@ -224,23 +235,16 @@ class NetworkManagerController:
         network: WifiNetwork,
         password: str,
         callback: Callable[[str | None], None],
+        identity: str = "",
+        ca_certificate_path: str = "",
     ) -> None:
-        if not network.supported or (network.secure and network.security_type not in {"wpa-psk", "sae"}):
+        supported_modes = {"wpa-psk", "sae", "wpa-eap"}
+        if not network.supported or (network.secure and network.security_type not in supported_modes):
             callback("This network uses a security mode Mist does not support.")
             return
         ssid_bytes = network.ssid.encode("utf-8")
         if not 1 <= len(ssid_bytes) <= 32:
             callback("The network name must be between 1 and 32 UTF-8 bytes.")
-            return
-        password_bytes = password.encode("utf-8")
-        if network.secure and network.security_type == "sae" and not 1 <= len(password_bytes) <= 63:
-            callback("The WPA3 password must be between 1 and 63 UTF-8 bytes.")
-            return
-        if network.secure and network.security_type != "sae" and not (
-            8 <= len(password_bytes) <= 63
-            or (len(password) == 64 and all(char in "0123456789abcdefABCDEF" for char in password))
-        ):
-            callback("The Wi-Fi password must be 8–63 characters, or a 64-digit hexadecimal key.")
             return
 
         device = self.client.get_object_by_path(network.device_path)
@@ -249,29 +253,72 @@ class NetworkManagerController:
             callback("The Wi-Fi network disappeared. Scan again and retry.")
             return
 
-        # Reuse a saved connection when possible; NetworkManager already holds
-        # its secret securely and can activate it without asking again.
-        wanted_ssid = network.ssid.encode("utf-8")
-        if not password:
+        # Saved secrets stay under NetworkManager control. Allow a user to
+        # reconnect without re-entering credentials or the CA certificate.
+        if not password and not identity and not ca_certificate_path:
             for saved in self.client.get_connections() or []:
                 setting_wifi = saved.get_setting_wireless()
-                if setting_wifi is None:
+                setting_security = saved.get_setting_wireless_security()
+                if setting_wifi is None or (setting_security is not None) != network.secure:
                     continue
                 saved_ssid = setting_wifi.get_ssid()
-                if saved_ssid is not None and bytes(saved_ssid.get_data()) == wanted_ssid:
-                    try:
-                        self.client.activate_connection_async(
-                            saved,
-                            device,
-                            network.access_point_path or None,
-                            None,
-                            self._activate_done,
-                            callback,
-                        )
-                    except GLib.Error as exc:
-                        callback(str(exc))
-                    return
+                if saved_ssid is None or bytes(saved_ssid.get_data()) != ssid_bytes:
+                    continue
+                if network.secure:
+                    saved_key_mgmt = setting_security.get_key_mgmt()
+                    accepted_key_mgmt = (
+                        {"wpa-psk", "sae"} if network.security_type in {"wpa-psk", "sae"}
+                        else {network.security_type}
+                    )
+                    if saved_key_mgmt not in accepted_key_mgmt:
+                        continue
+                try:
+                    self.client.activate_connection_async(
+                        saved,
+                        device,
+                        network.access_point_path or None,
+                        None,
+                        self._activate_done,
+                        callback,
+                    )
+                except GLib.Error as exc:
+                    callback(str(exc))
+                return
 
+        password_bytes = password.encode("utf-8")
+        ca_certificate = None
+        if network.secure and network.security_type == "sae":
+            if not 1 <= len(password_bytes) <= 63:
+                callback("The WPA3 password must be between 1 and 63 UTF-8 bytes.")
+                return
+        elif network.secure and network.security_type == "wpa-psk":
+            if not (
+                8 <= len(password_bytes) <= 63
+                or (len(password) == 64 and all(char in "0123456789abcdefABCDEF" for char in password))
+            ):
+                callback("The Wi-Fi password must be 8–63 characters, or a 64-digit hexadecimal key.")
+                return
+        elif network.secure and network.security_type == "wpa-eap":
+            allowed_phase2 = {"peap": {"mschapv2"}, "ttls": {"pap", "mschapv2"}}
+            if network.eap_method not in allowed_phase2 or network.phase2_auth not in allowed_phase2[network.eap_method]:
+                callback("This enterprise authentication method is not supported.")
+                return
+            if not identity.strip():
+                callback("An enterprise username is required.")
+                return
+            if not password_bytes or len(password_bytes) > 4096:
+                callback("An enterprise password is required.")
+                return
+            try:
+                ca_path = Path(ca_certificate_path).expanduser().resolve(strict=True)
+                if not ca_path.is_file() or not os.access(ca_path, os.R_OK):
+                    raise OSError("not a readable file")
+                ca_certificate = GLib.Bytes.new(ca_path.as_uri().encode("utf-8") + b"\0")
+            except (OSError, RuntimeError, ValueError) as exc:
+                callback(f"Choose a readable CA certificate file to validate the network server: {exc}")
+                return
+
+        wanted_ssid = ssid_bytes
         connection = NM.SimpleConnection.new()
         setting_connection = NM.SettingConnection.new()
         setting_connection.set_property("id", f"Mist Wi-Fi {network.ssid}")
@@ -290,14 +337,20 @@ class NetworkManagerController:
         connection.add_setting(setting_wifi)
 
         if network.secure:
-            if not password:
-                callback("A Wi-Fi password is required.")
-                return
             security = NM.SettingWirelessSecurity.new()
             security.set_property("key-mgmt", network.security_type)
-            security.set_property("psk", password)
-            if network.security_type == "sae":
-                security.set_property("pmf", 3)
+            if network.security_type == "wpa-eap":
+                security_8021x = NM.Setting8021x.new()
+                security_8021x.set_property("eap", [network.eap_method])
+                security_8021x.set_property("identity", identity.strip())
+                security_8021x.set_property("password", password)
+                security_8021x.set_property("phase2-auth", network.phase2_auth)
+                security_8021x.set_property("ca-cert", ca_certificate)
+                connection.add_setting(security_8021x)
+            else:
+                security.set_property("psk", password)
+                if network.security_type == "sae":
+                    security.set_property("pmf", 3)
             setting_wifi.set_property("security", "802-11-wireless-security")
             connection.add_setting(security)
 
