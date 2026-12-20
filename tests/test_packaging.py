@@ -86,6 +86,7 @@ class SessionPackagingTests(unittest.TestCase):
         self.assertIn('"$REPO_ROOT/src/mist_shell/network.py" /usr/lib/mist/mist_shell/network.py', installer)
         self.assertIn('"$REPO_ROOT/src/mist_shell/doctor.py" /usr/lib/mist/mist_shell/doctor.py', installer)
         self.assertIn('"$REPO_ROOT/src/mist_shell/preferences.py" /usr/lib/mist/mist_shell/preferences.py', installer)
+        self.assertIn('"$REPO_ROOT/src/mist_shell/power.py" /usr/lib/mist/mist_shell/power.py', installer)
         self.assertIn('"$REPO_ROOT/bin/mist-doctor" /usr/bin/mist-doctor', installer)
         self.assertIn('"$REPO_ROOT/packaging/pam/mist-wayland" /etc/pam.d/mist-wayland', installer)
         self.assertIn("GREETER_USER=_greetd", installer)

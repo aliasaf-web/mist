@@ -32,6 +32,7 @@ except (ImportError, ValueError, OSError) as exc:
 
 from mist_shell.network import EthernetInterface, NetworkError, NetworkManagerController, WifiNetwork
 from mist_shell.preferences import PreferenceError, load_large_text, save_large_text
+from mist_shell.power import LowBatteryAlert
 from mist_shell.services import (
     AudioStatus,
     BatteryStatus,
@@ -55,6 +56,7 @@ class MistShell(Gtk.Application):
         self.brightness_handler_id: int | None = None
         self.brightness_timer_id = 0
         self.large_text_enabled = load_large_text()
+        self.low_battery_alert = LowBatteryAlert()
         self.large_text_toggle: Gtk.CheckButton | None = None
         self.dnd_toggle: Gtk.CheckButton | None = None
         self.dnd_handler_id: int | None = None
@@ -1113,6 +1115,11 @@ class MistShell(Gtk.Application):
         battery = snapshot.get("battery")
         if isinstance(battery, BatteryStatus):
             self._set_status("battery", f"{battery.percent}% · {battery.state}")
+            if self.low_battery_alert.should_notify(battery.percent, battery.state):
+                notification = Gio.Notification.new("Battery low")
+                notification.set_body(f"Battery is at {battery.percent}%. Connect a charger soon.")
+                notification.set_priority(Gio.NotificationPriority.URGENT)
+                self.send_notification("mist-low-battery", notification)
         elif snapshot.get("battery_error"):
             self._set_status("battery", "Unavailable")
         else:
