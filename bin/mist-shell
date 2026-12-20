@@ -1,0 +1,15 @@
+#!/bin/sh
+set -eu
+
+ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+if [ -d "$ROOT/src/mist_shell" ]; then
+    MIST_PYTHONPATH="$ROOT/src"
+elif [ -d /usr/lib/mist/mist_shell ]; then
+    MIST_PYTHONPATH=/usr/lib/mist
+else
+    echo "Mist Shell files were not found." >&2
+    exit 1
+fi
+PYTHONPATH="$MIST_PYTHONPATH${PYTHONPATH:+:$PYTHONPATH}"
+export PYTHONPATH
+exec /usr/bin/python3 -m mist_shell.main "$@"

@@ -1,0 +1,16 @@
+font=Sans 10
+background-color=#11191d
+text-color=#edf2f3
+border-color=#a5e3cf
+border-size=1
+border-radius=14
+width=360
+height=140
+padding=14
+margin=10
+outer-margin=12
+anchor=top-right
+layer=overlay
+default-timeout=5000
+ignore-timeout=0
+max-visible=4

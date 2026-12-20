@@ -1,0 +1,19 @@
+# Debian stable packages for the current Mist session. Recheck package names
+# against the release being installed before using this list.
+labwc
+greetd
+gtkgreet
+foot
+python3-gi
+gir1.2-gtk-4.0
+libgtk4-layer-shell0
+gir1.2-gtk4layershell-1.0
+network-manager
+bluez
+upower
+pipewire-audio
+wireplumber
+pipewire-pulse
+mako-notifier
+swayidle
+swaylock

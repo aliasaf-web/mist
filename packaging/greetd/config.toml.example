@@ -1,0 +1,11 @@
+# Review and test this file from a text console before enabling greetd.
+# Keep another working login route available until the graphical login is proven.
+
+[terminal]
+vt = 1
+
+[default_session]
+# gtkgreet runs as a Wayland layer-shell client inside labwc.
+# On successful login it asks greetd to start Mist's user session.
+command = "labwc -s 'gtkgreet -l -c \"labwc -s /usr/bin/mist-session\"'"
+user = "greeter"
