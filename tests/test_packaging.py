@@ -39,6 +39,7 @@ class SessionPackagingTests(unittest.TestCase):
         self.assertIn("wpctl set-volume", commands["XF86AudioRaiseVolume"])
         self.assertIn("wpctl set-mute", commands["XF86AudioMicMute"])
         self.assertEqual(commands["XF86MonBrightnessDown"], "mist-brightness down")
+        self.assertEqual(commands["W-A-s"], "orca --replace")
 
     def test_pam_sets_wayland_type_before_greetd_session_modules(self):
         pam_stack = (ROOT / "packaging/pam/mist-wayland").read_text().splitlines()

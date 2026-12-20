@@ -546,7 +546,7 @@ class MistShell(Gtk.Application):
         label.add_css_class("status-name")
         row.append(label)
         screen_reader = Gtk.Button(label="Start screen reader")
-        screen_reader.set_tooltip_text("Launch Orca screen reader")
+        screen_reader.set_tooltip_text("Launch Orca screen reader (Super+Alt+S)")
         screen_reader.add_css_class("small-button")
         screen_reader.connect("clicked", self._open_utility, "screen-reader")
         row.append(screen_reader)
