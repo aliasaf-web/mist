@@ -8,6 +8,11 @@ export XDG_CURRENT_DESKTOP=Mist
 # Keep the session small: notifications, idle/lock handling, and Mist.
 mako_pid=
 swayidle_pid=
+polkit_pid=
+if command -v lxqt-policykit-agent >/dev/null 2>&1; then
+    lxqt-policykit-agent >/dev/null 2>&1 &
+    polkit_pid=$!
+fi
 if command -v mako >/dev/null 2>&1; then
     mako >/dev/null 2>&1 &
     mako_pid=$!
@@ -18,7 +23,7 @@ if command -v swayidle >/dev/null 2>&1; then
 fi
 
 cleanup() {
-    for pid in "$swayidle_pid" "$mako_pid"; do
+    for pid in "$swayidle_pid" "$mako_pid" "$polkit_pid"; do
         if [ -n "$pid" ]; then
             kill "$pid" 2>/dev/null || true
         fi

@@ -1,0 +1,187 @@
+"""Read-only compatibility report for a Mist host or live Debian session."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import platform
+import shutil
+from dataclasses import asdict, dataclass
+from pathlib import Path
+from typing import Mapping
+
+
+@dataclass(frozen=True)
+class Finding:
+    category: str
+    name: str
+    status: str
+    detail: str
+
+
+def _read_text(path: Path) -> str:
+    try:
+        return path.read_text(encoding="utf-8", errors="replace").strip()
+    except OSError:
+        return ""
+
+
+def _os_release(root: Path) -> dict[str, str]:
+    values: dict[str, str] = {}
+    for line in _read_text(root / "etc/os-release").splitlines():
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        key, value = line.split("=", 1)
+        values[key] = value.strip().strip('"').strip("'")
+    return values
+
+
+def _sysfs_names(path: Path) -> list[str]:
+    try:
+        return sorted(item.name for item in path.iterdir() if not item.name.startswith("."))
+    except OSError:
+        return []
+
+
+def _hardware_findings(root: Path) -> list[Finding]:
+    findings: list[Finding] = []
+    network_root = root / "sys/class/net"
+    wifi: list[str] = []
+    ethernet: list[str] = []
+    for name in _sysfs_names(network_root):
+        device = network_root / name
+        if name == "lo" or (root / "sys/devices/virtual/net" / name).exists():
+            continue
+        if (device / "wireless").exists():
+            wifi.append(name)
+        else:
+            ethernet.append(name)
+    findings.append(Finding(
+        "hardware", "Wi-Fi", "PRESENT" if wifi else "ABSENT",
+        ", ".join(wifi) if wifi else "No Wi-Fi interface is currently exposed by the kernel.",
+    ))
+    findings.append(Finding(
+        "hardware", "Ethernet", "PRESENT" if ethernet else "ABSENT",
+        ", ".join(ethernet) if ethernet else "No physical Ethernet interface is currently exposed by the kernel.",
+    ))
+
+    batteries: list[str] = []
+    power_root = root / "sys/class/power_supply"
+    for name in _sysfs_names(power_root):
+        if _read_text(power_root / name / "type").lower() == "battery":
+            batteries.append(name)
+    findings.append(Finding(
+        "hardware", "Battery", "PRESENT" if batteries else "ABSENT",
+        ", ".join(batteries) if batteries else "No battery is exposed; this is normal for many desktop PCs.",
+    ))
+
+    checks = (
+        ("Bluetooth", root / "sys/class/bluetooth", "Bluetooth adapter"),
+        ("Backlight", root / "sys/class/backlight", "Adjustable internal display backlight"),
+        ("Audio", root / "dev/snd", "Sound device nodes"),
+        ("Input devices", root / "sys/class/input", "Kernel input devices"),
+    )
+    for name, path, description in checks:
+        entries = _sysfs_names(path)
+        findings.append(Finding(
+            "hardware", name, "PRESENT" if entries else "ABSENT",
+            f"{len(entries)} detected" if entries else f"{description} not detected in this booted system.",
+        ))
+
+    drm_root = root / "sys/class/drm"
+    connectors = [
+        name for name in _sysfs_names(drm_root)
+        if "-" in name and not name.startswith("render")
+    ]
+    gpu_cards = [name for name in _sysfs_names(drm_root) if name.startswith("card") and name[4:].isdigit()]
+    findings.append(Finding(
+        "hardware", "Graphics", "PRESENT" if gpu_cards else "ABSENT",
+        f"DRM devices: {', '.join(gpu_cards)}; connectors: {', '.join(connectors) or 'none reported'}"
+        if gpu_cards else "No DRM graphics card was exposed by the kernel.",
+    ))
+    return findings
+
+
+def collect_report(
+    root: Path = Path("/"),
+    environ: Mapping[str, str] | None = None,
+    machine: str | None = None,
+) -> list[Finding]:
+    """Collect low-risk host/session facts; never changes the machine."""
+    env = os.environ if environ is None else environ
+    facts = _os_release(root)
+    findings: list[Finding] = []
+
+    is_debian = facts.get("ID", "").lower() == "debian"
+    codename = facts.get("VERSION_CODENAME", "unknown")
+    distro_status = "PASS" if is_debian and codename == "trixie" else "WARN"
+    findings.append(Finding(
+        "platform", "Operating system", distro_status,
+        f"{facts.get('PRETTY_NAME', facts.get('ID', 'Unknown OS'))}; Mist installer is currently limited to Debian trixie.",
+    ))
+    findings.append(Finding(
+        "platform", "CPU architecture", "INFO",
+        machine or platform.machine() or "Unknown",
+    ))
+
+    wayland_display = env.get("WAYLAND_DISPLAY", "")
+    runtime_dir = env.get("XDG_RUNTIME_DIR", "")
+    if wayland_display and runtime_dir:
+        socket = Path(wayland_display) if os.path.isabs(wayland_display) else Path(runtime_dir) / wayland_display
+        wayland_status = "PASS" if socket.exists() else "WARN"
+        wayland_detail = f"WAYLAND_DISPLAY={wayland_display}; socket {'exists' if socket.exists() else 'not found'} at {socket}."
+    elif wayland_display:
+        wayland_status = "WARN"
+        wayland_detail = "WAYLAND_DISPLAY is set, but XDG_RUNTIME_DIR is missing."
+    else:
+        wayland_status = "INFO"
+        wayland_detail = "No active Wayland display; expected when checking from a text console or before launching a compositor."
+    findings.append(Finding("session", "Wayland display", wayland_status, wayland_detail))
+    findings.append(Finding(
+        "session", "Session type", "PASS" if env.get("XDG_SESSION_TYPE") == "wayland" else "INFO",
+        env.get("XDG_SESSION_TYPE", "not set"),
+    ))
+
+    required_commands = (
+        "labwc", "greetd", "gtkgreet", "mako", "swayidle", "swaylock", "wpctl",
+        "brightnessctl", "blueman-manager", "wdisplays", "pavucontrol",
+    )
+    missing_commands = [command for command in required_commands if shutil.which(command) is None]
+    findings.append(Finding(
+        "software", "Mist helper commands", "PASS" if not missing_commands else "INFO",
+        "All checked commands are available." if not missing_commands else
+        "Not present in this environment: " + ", ".join(missing_commands) + ". Some are optional or hardware-dependent.",
+    ))
+
+    findings.extend(_hardware_findings(root))
+    findings.append(Finding(
+        "scope", "Validation limit", "INFO",
+        "Presence checks do not verify drivers, permissions, pairing, suspend/resume, or real display/audio behavior. Test these interactively on every supported machine before sign-off.",
+    ))
+    return findings
+
+
+def render_text(findings: list[Finding]) -> str:
+    lines = ["Mist compatibility report (read-only)", "=" * 34]
+    for finding in findings:
+        lines.append(f"[{finding.status:7}] {finding.category}: {finding.name} — {finding.detail}")
+    lines.append("")
+    lines.append("This report is a diagnostic aid, not a guarantee of compatibility or a hardware test pass.")
+    return "\n".join(lines)
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description="Read-only Mist compatibility report")
+    parser.add_argument("--json", action="store_true", help="print machine-readable JSON")
+    args = parser.parse_args(argv)
+    findings = collect_report()
+    if args.json:
+        print(json.dumps([asdict(item) for item in findings], indent=2))
+    else:
+        print(render_text(findings))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

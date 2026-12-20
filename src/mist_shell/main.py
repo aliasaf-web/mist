@@ -29,7 +29,14 @@ except (ImportError, ValueError, OSError) as exc:
     )
     raise SystemExit(1) from exc
 
-from mist_shell.services import AudioStatus, BatteryStatus, ServiceUnavailable, SystemServices
+from mist_shell.network import EthernetInterface, NetworkError, NetworkManagerController, WifiNetwork
+from mist_shell.services import (
+    AudioStatus,
+    BatteryStatus,
+    BrightnessStatus,
+    ServiceUnavailable,
+    SystemServices,
+)
 
 
 class MistShell(Gtk.Application):
@@ -41,6 +48,17 @@ class MistShell(Gtk.Application):
         self.status_labels: dict[str, Gtk.Label] = {}
         self.action_buttons: dict[str, Gtk.Button] = {}
         self.error_label: Gtk.Label | None = None
+        self.brightness_label: Gtk.Label | None = None
+        self.brightness_scale: Gtk.Scale | None = None
+        self.brightness_handler_id: int | None = None
+        self.brightness_timer_id = 0
+        self.wifi_dialog: Gtk.Dialog | None = None
+        self.saved_wifi_dialog: Gtk.Dialog | None = None
+        self.saved_wifi_list: Gtk.ListBox | None = None
+        self.saved_wifi_message: Gtk.Label | None = None
+        self.wifi_list: Gtk.ListBox | None = None
+        self.wifi_message: Gtk.Label | None = None
+        self.network_manager: NetworkManagerController | None = None
         self.apps_popover: Gtk.Popover | None = None
         self.apps_search: Gtk.SearchEntry | None = None
         self.app_rows: dict[Gtk.ListBoxRow, Gio.AppInfo] = {}
@@ -48,6 +66,10 @@ class MistShell(Gtk.Application):
         self._snapshot: dict[str, object | None] = {}
         self._refreshing = False
         self._action_running = False
+        try:
+            self.network_manager = NetworkManagerController()
+        except (NetworkError, GLib.Error):
+            self.network_manager = None
 
     def do_activate(self) -> None:
         if self.panel is not None:
@@ -107,10 +129,6 @@ class MistShell(Gtk.Application):
         divider = Gtk.Separator(orientation=Gtk.Orientation.VERTICAL)
         divider.add_css_class("panel-divider")
         bar.append(divider)
-
-        workspace = Gtk.Label(label="Workspace 1")
-        workspace.add_css_class("workspace-chip")
-        bar.append(workspace)
 
         spacer = Gtk.Box()
         spacer.set_hexpand(True)
@@ -198,7 +216,7 @@ class MistShell(Gtk.Application):
     def _build_quick_panel(self) -> None:
         self.quick_panel = Gtk.ApplicationWindow(application=self)
         self.quick_panel.set_title("Mist system controls")
-        self.quick_panel.set_default_size(380, 430)
+        self.quick_panel.set_default_size(400, 460)
         self.quick_panel.add_css_class("quick-window")
 
         LayerShell.init_for_window(self.quick_panel)
@@ -227,9 +245,12 @@ class MistShell(Gtk.Application):
         content.append(subtitle)
 
         self._append_control_row(content, "Network", "wifi", "Wi-Fi")
+        self._append_control_row(content, "Ethernet", "ethernet", None)
         self._append_control_row(content, "Bluetooth", "bluetooth", "Bluetooth")
         self._append_control_row(content, "Battery", "battery", None)
+        self._append_brightness_control(content)
         self._append_audio_row(content)
+        self._append_utility_buttons(content)
         self._append_session_controls(content)
 
         self.error_label = Gtk.Label(label="")
@@ -243,7 +264,12 @@ class MistShell(Gtk.Application):
         close_button.connect("clicked", lambda _button: self.quick_panel.set_visible(False))
         content.append(close_button)
 
-        self.quick_panel.set_child(content)
+        scroller = Gtk.ScrolledWindow()
+        scroller.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+        scroller.set_hexpand(True)
+        scroller.set_vexpand(True)
+        scroller.set_child(content)
+        self.quick_panel.set_child(scroller)
         self.quick_panel.set_visible(False)
 
     def _append_control_row(
@@ -274,8 +300,429 @@ class MistShell(Gtk.Application):
             button.connect("clicked", self._toggle_radio, key)
             self.action_buttons[key] = button
             row.append(button)
+            if key == "wifi":
+                networks_button = Gtk.Button(label="Networks")
+                networks_button.add_css_class("small-button")
+                networks_button.connect("clicked", self._open_wifi_dialog)
+                row.append(networks_button)
+            elif key == "bluetooth":
+                devices_button = Gtk.Button(label="Devices")
+                devices_button.add_css_class("small-button")
+                devices_button.connect("clicked", self._open_utility, "bluetooth")
+                row.append(devices_button)
 
         parent.append(row)
+
+    def _append_brightness_control(self, parent: Gtk.Box) -> None:
+        section = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+        section.add_css_class("status-row")
+
+        row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+        title = Gtk.Label(label="Display brightness")
+        title.set_xalign(0)
+        title.set_hexpand(True)
+        title.add_css_class("status-name")
+        row.append(title)
+
+        self.brightness_label = Gtk.Label(label="Checking…")
+        self.brightness_label.set_xalign(1)
+        self.brightness_label.add_css_class("muted")
+        row.append(self.brightness_label)
+        section.append(row)
+
+        self.brightness_scale = Gtk.Scale.new_with_range(
+            Gtk.Orientation.HORIZONTAL, 5.0, 100.0, 1.0
+        )
+        self.brightness_scale.set_draw_value(False)
+        self.brightness_scale.set_sensitive(False)
+        self.brightness_scale.set_tooltip_text("Set screen brightness")
+        self.brightness_handler_id = self.brightness_scale.connect(
+            "value-changed", self._brightness_changed
+        )
+        section.append(self.brightness_scale)
+        parent.append(section)
+
+    def _brightness_changed(self, scale: Gtk.Scale) -> None:
+        if self.brightness_label is None:
+            return
+        percent = round(scale.get_value())
+        self.brightness_label.set_text(f"Setting {percent}%…")
+        if self.brightness_timer_id:
+            GLib.source_remove(self.brightness_timer_id)
+        self.brightness_timer_id = GLib.timeout_add(180, self._apply_brightness, percent)
+
+    def _apply_brightness(self, percent: int) -> bool:
+        self.brightness_timer_id = 0
+        self._run_action(lambda: self.services.set_brightness(percent))
+        return GLib.SOURCE_REMOVE
+
+    def _append_utility_buttons(self, parent: Gtk.Box) -> None:
+        row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        label = Gtk.Label(label="Settings")
+        label.set_xalign(0)
+        label.set_hexpand(True)
+        label.add_css_class("status-name")
+        row.append(label)
+
+        for title, utility in (("Displays", "display"), ("Sound", "audio")):
+            button = Gtk.Button(label=title)
+            button.add_css_class("small-button")
+            button.connect("clicked", self._open_utility, utility)
+            row.append(button)
+        parent.append(row)
+
+    def _open_utility(self, _button: Gtk.Button, utility: str) -> None:
+        try:
+            self.services.open_utility(utility)
+        except (ServiceUnavailable, GLib.Error, OSError) as exc:
+            if self.error_label is not None:
+                self.error_label.set_text(f"Could not open settings: {exc}")
+
+    def _open_wifi_dialog(self, _button: Gtk.Button) -> None:
+        if self.wifi_dialog is not None:
+            self.wifi_dialog.present()
+            return
+
+        dialog = Gtk.Dialog(title="Wi-Fi networks", transient_for=self.quick_panel, modal=True)
+        dialog.set_default_size(440, 480)
+        content = dialog.get_content_area()
+        content.set_spacing(12)
+        content.set_margin_top(18)
+        content.set_margin_bottom(12)
+        content.set_margin_start(18)
+        content.set_margin_end(18)
+
+        intro = Gtk.Label(label="Choose a network. Mist supports open and WPA personal networks, including WPA3 personal.")
+        intro.set_wrap(True)
+        intro.set_xalign(0)
+        intro.add_css_class("muted")
+        content.append(intro)
+
+        hidden_button = Gtk.Button(label="Join a hidden network")
+        hidden_button.add_css_class("quiet-button")
+        hidden_button.connect("clicked", self._join_hidden_wifi)
+        content.append(hidden_button)
+
+        saved_button = Gtk.Button(label="Saved networks")
+        saved_button.add_css_class("quiet-button")
+        saved_button.connect("clicked", self._open_saved_wifi)
+        content.append(saved_button)
+
+        self.wifi_message = Gtk.Label(label="")
+        self.wifi_message.set_xalign(0)
+        self.wifi_message.set_wrap(True)
+        self.wifi_message.add_css_class("muted")
+        content.append(self.wifi_message)
+
+        self.wifi_list = Gtk.ListBox()
+        self.wifi_list.set_selection_mode(Gtk.SelectionMode.NONE)
+        self.wifi_list.add_css_class("app-list")
+        scroller = Gtk.ScrolledWindow()
+        scroller.set_vexpand(True)
+        scroller.set_child(self.wifi_list)
+        content.append(scroller)
+
+        scan_button = Gtk.Button(label="Scan again")
+        scan_button.add_css_class("quiet-button")
+        scan_button.connect("clicked", self._scan_wifi)
+        content.append(scan_button)
+
+        dialog.add_button("Close", Gtk.ResponseType.CLOSE)
+        dialog.connect("response", self._wifi_dialog_response)
+        dialog.connect("close-request", self._wifi_dialog_closed)
+        self.wifi_dialog = dialog
+        dialog.present()
+        self._scan_wifi(scan_button)
+
+    def _wifi_dialog_response(self, dialog: Gtk.Dialog, _response: int) -> None:
+        dialog.close()
+
+    def _wifi_dialog_closed(self, _dialog: Gtk.Dialog) -> bool:
+        self.wifi_dialog = None
+        self.wifi_list = None
+        self.wifi_message = None
+        return False
+
+    def _open_saved_wifi(self, _button: Gtk.Button) -> None:
+        if self.saved_wifi_dialog is not None:
+            self.saved_wifi_dialog.present()
+            return
+        dialog = Gtk.Dialog(title="Saved Wi-Fi networks", transient_for=self.wifi_dialog, modal=True)
+        dialog.set_default_size(400, 360)
+        content = dialog.get_content_area()
+        content.set_spacing(10)
+        content.set_margin_top(16)
+        content.set_margin_bottom(12)
+        content.set_margin_start(16)
+        content.set_margin_end(16)
+
+        self.saved_wifi_message = Gtk.Label(label="")
+        self.saved_wifi_message.set_xalign(0)
+        self.saved_wifi_message.set_wrap(True)
+        self.saved_wifi_message.add_css_class("muted")
+        content.append(self.saved_wifi_message)
+
+        self.saved_wifi_list = Gtk.ListBox()
+        self.saved_wifi_list.set_selection_mode(Gtk.SelectionMode.NONE)
+        self.saved_wifi_list.add_css_class("app-list")
+        scroller = Gtk.ScrolledWindow()
+        scroller.set_vexpand(True)
+        scroller.set_child(self.saved_wifi_list)
+        content.append(scroller)
+        dialog.add_button("Close", Gtk.ResponseType.CLOSE)
+        dialog.connect("response", lambda current, _response: current.close())
+        dialog.connect("close-request", self._saved_wifi_dialog_closed)
+        self.saved_wifi_dialog = dialog
+        dialog.present()
+        self._refresh_saved_wifi()
+
+    def _saved_wifi_dialog_closed(self, _dialog: Gtk.Dialog) -> bool:
+        self.saved_wifi_dialog = None
+        self.saved_wifi_list = None
+        self.saved_wifi_message = None
+        return False
+
+    def _refresh_saved_wifi(self) -> None:
+        if self.saved_wifi_list is None or self.saved_wifi_message is None:
+            return
+        child = self.saved_wifi_list.get_first_child()
+        while child is not None:
+            next_child = child.get_next_sibling()
+            self.saved_wifi_list.remove(child)
+            child = next_child
+        if self.network_manager is None:
+            self.saved_wifi_message.set_text("NetworkManager is not available.")
+            return
+        try:
+            networks = self.network_manager.list_saved_networks()
+        except (GLib.Error, NetworkError, RuntimeError, TypeError, ValueError) as exc:
+            self.saved_wifi_message.set_text(f"Could not read saved networks: {exc}")
+            return
+        if not networks:
+            self.saved_wifi_message.set_text("No saved Wi-Fi networks.")
+            return
+        self.saved_wifi_message.set_text("Stored credentials are not shown here.")
+        for network in networks:
+            row = Gtk.ListBoxRow()
+            row.set_selectable(False)
+            line = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+            label = Gtk.Label(label=network.ssid)
+            label.set_xalign(0)
+            label.set_hexpand(True)
+            line.append(label)
+            forget_button = Gtk.Button(label="Forget")
+            forget_button.add_css_class("small-button")
+            forget_button.set_tooltip_text(f"Remove saved profile: {network.connection_id}")
+            forget_button.connect("clicked", self._forget_wifi_clicked, network.uuid)
+            line.append(forget_button)
+            row.set_child(line)
+            self.saved_wifi_list.append(row)
+
+    def _forget_wifi_clicked(self, _button: Gtk.Button, connection_uuid: str) -> None:
+        if self.network_manager is None or self.saved_wifi_message is None:
+            return
+        self.saved_wifi_message.set_text("Removing saved network…")
+        try:
+            self.network_manager.forget_network_async(connection_uuid, self._forget_wifi_finished)
+        except (GLib.Error, NetworkError, RuntimeError, TypeError, ValueError) as exc:
+            self.saved_wifi_message.set_text(f"Could not forget network: {exc}")
+
+    def _forget_wifi_finished(self, error: str | None) -> None:
+        if error:
+            if self.saved_wifi_message is not None:
+                self.saved_wifi_message.set_text(f"Could not forget network: {error}")
+            return
+        self._refresh_saved_wifi()
+
+    def _join_hidden_wifi(self, _button: Gtk.Button) -> None:
+        if self.network_manager is None:
+            if self.wifi_message is not None:
+                self.wifi_message.set_text("NetworkManager is not available.")
+            return
+
+        dialog = Gtk.Dialog(title="Join a hidden Wi-Fi network", transient_for=self.wifi_dialog, modal=True)
+        dialog.add_button("Cancel", Gtk.ResponseType.CANCEL)
+        dialog.add_button("Connect", Gtk.ResponseType.ACCEPT)
+        content = dialog.get_content_area()
+        content.set_spacing(12)
+        content.set_margin_top(20)
+        content.set_margin_bottom(16)
+        content.set_margin_start(20)
+        content.set_margin_end(20)
+
+        ssid_entry = Gtk.Entry()
+        ssid_entry.set_placeholder_text("Network name (SSID)")
+        ssid_entry.set_max_length(32)
+        content.append(ssid_entry)
+
+        security_mode = Gtk.DropDown.new_from_strings([
+            "Open network",
+            "WPA / WPA2 Personal",
+            "WPA3 Personal (SAE)",
+        ])
+        security_mode.set_tooltip_text("Choose the security used by the hidden network")
+        content.append(security_mode)
+        password_entry = Gtk.PasswordEntry()
+        password_entry.set_placeholder_text("Wi-Fi password")
+        password_entry.set_sensitive(False)
+        security_mode.connect(
+            "notify::selected",
+            lambda dropdown, _pspec: password_entry.set_sensitive(dropdown.get_selected() != 0),
+        )
+        content.append(password_entry)
+        dialog.connect("response", self._hidden_wifi_response, ssid_entry, security_mode, password_entry)
+        dialog.present()
+        ssid_entry.grab_focus()
+
+    def _hidden_wifi_response(
+        self,
+        dialog: Gtk.Dialog,
+        response: int,
+        ssid_entry: Gtk.Entry,
+        security_mode: Gtk.DropDown,
+        password_entry: Gtk.PasswordEntry,
+    ) -> None:
+        ssid = ssid_entry.get_text()
+        password = password_entry.get_text()
+        security_index = security_mode.get_selected()
+        security_type = {0: "open", 1: "wpa-psk", 2: "sae"}.get(security_index)
+        if security_type is None:
+            return
+        is_secured = security_type != "open"
+        dialog.close()
+        if response != Gtk.ResponseType.ACCEPT:
+            return
+        if self.network_manager is None:
+            return
+        try:
+            network = WifiNetwork(
+                ssid=ssid,
+                signal=0,
+                secure=is_secured,
+                supported=True,
+                active=False,
+                access_point_path="",
+                device_path=self.network_manager.first_wifi_device_path(),
+                security_type=security_type,
+            )
+        except (NetworkError, GLib.Error) as exc:
+            if self.wifi_message is not None:
+                self.wifi_message.set_text(f"Could not connect: {exc}")
+            return
+        self._connect_wifi(network, password)
+
+    def _scan_wifi(self, _button: Gtk.Button) -> None:
+        if self.wifi_message is None:
+            return
+        if self.network_manager is None:
+            self.wifi_message.set_text("NetworkManager is not available.")
+            return
+        self.wifi_message.set_text("Scanning for networks…")
+        try:
+            self.network_manager.scan_async(self._wifi_scan_finished)
+        except (GLib.Error, NetworkError, RuntimeError, TypeError, ValueError) as exc:
+            self.wifi_message.set_text(f"Could not scan: {exc}")
+
+    def _wifi_scan_finished(self, networks: list[WifiNetwork] | None, error: str | None) -> None:
+        if self.wifi_list is None or self.wifi_message is None:
+            return
+        child = self.wifi_list.get_first_child()
+        while child is not None:
+            next_child = child.get_next_sibling()
+            self.wifi_list.remove(child)
+            child = next_child
+
+        if error:
+            self.wifi_message.set_text(f"Could not scan: {error}")
+            return
+        if not networks:
+            self.wifi_message.set_text("No networks found. Check that Wi-Fi is turned on.")
+            return
+
+        self.wifi_message.set_text("Select a network to connect.")
+        for network in networks:
+            row = Gtk.ListBoxRow()
+            row.set_selectable(False)
+            row.add_css_class("app-row")
+            line = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+            security = (
+                "Unsupported security"
+                if not network.supported
+                else "Secured"
+                if network.secure
+                else "Open"
+            )
+            title = Gtk.Label(label=f"{network.ssid}  ·  {network.signal}%  ·  {security}")
+            title.set_xalign(0)
+            title.set_hexpand(True)
+            line.append(title)
+
+            button = Gtk.Button(
+                label="Connected" if network.active else "Connect" if network.supported else "Unsupported"
+            )
+            button.add_css_class("small-button")
+            button.set_sensitive(not network.active and network.supported)
+            button.connect("clicked", self._wifi_connect_clicked, network)
+            line.append(button)
+            row.set_child(line)
+            self.wifi_list.append(row)
+
+    def _wifi_connect_clicked(self, _button: Gtk.Button, network: WifiNetwork) -> None:
+        if not network.secure:
+            self._connect_wifi(network, "")
+            return
+
+        dialog = Gtk.Dialog(title="Connect to Wi-Fi", transient_for=self.wifi_dialog, modal=True)
+        dialog.add_button("Cancel", Gtk.ResponseType.CANCEL)
+        dialog.add_button("Connect", Gtk.ResponseType.ACCEPT)
+        content = dialog.get_content_area()
+        content.set_spacing(12)
+        content.set_margin_top(20)
+        content.set_margin_bottom(16)
+        content.set_margin_start(20)
+        content.set_margin_end(20)
+        label = Gtk.Label(label=f"Enter the password for {network.ssid}.")
+        label.set_xalign(0)
+        content.append(label)
+        entry = Gtk.PasswordEntry()
+        entry.set_placeholder_text("Wi-Fi password")
+        content.append(entry)
+        dialog.connect("response", self._wifi_password_response, network, entry)
+        dialog.present()
+        entry.grab_focus()
+
+    def _wifi_password_response(
+        self, dialog: Gtk.Dialog, response: int, network: WifiNetwork, entry: Gtk.PasswordEntry
+    ) -> None:
+        password = entry.get_text()
+        dialog.close()
+        if response == Gtk.ResponseType.ACCEPT:
+            self._connect_wifi(network, password)
+
+    def _connect_wifi(self, network: WifiNetwork, password: str) -> None:
+        if self.network_manager is None or self.wifi_message is None:
+            return
+        self.wifi_message.set_text(f"Connecting to {network.ssid}…")
+        try:
+            self.network_manager.connect_async(network, password, self._wifi_connection_finished)
+        except (GLib.Error, NetworkError, RuntimeError, TypeError, ValueError) as exc:
+            self.wifi_message.set_text(f"Could not connect: {exc}")
+
+    def _wifi_connection_finished(self, error: str | None) -> None:
+        if self.wifi_message is not None:
+            self.wifi_message.set_text(
+                f"Could not connect: {error}" if error else "Connection requested. Checking status…"
+            )
+        if error and self.error_label is not None:
+            self.error_label.set_text(f"Could not connect to Wi-Fi: {error}")
+        self._refresh_status()
+        if self.wifi_dialog is not None:
+            GLib.timeout_add_seconds(3, self._scan_wifi_after_connect)
+
+    def _scan_wifi_after_connect(self) -> bool:
+        if self.wifi_dialog is not None:
+            self._scan_wifi(None)
+        return GLib.SOURCE_REMOVE
 
     def _append_audio_row(self, parent: Gtk.Box) -> None:
         row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
@@ -385,8 +832,11 @@ class MistShell(Gtk.Application):
             "wifi": self.services.wifi_enabled,
             "bluetooth": self.services.bluetooth_enabled,
             "battery": self.services.battery_status,
+            "brightness": self.services.brightness_status,
             "audio": self.services.audio_status,
         }
+        if self.network_manager is not None:
+            readers["ethernet"] = self.network_manager.ethernet_status
         for key, reader in readers.items():
             try:
                 snapshot[key] = reader()
@@ -402,6 +852,15 @@ class MistShell(Gtk.Application):
         wifi = snapshot.get("wifi")
         self._set_status("wifi", "On" if wifi is True else "Off" if wifi is False else "Unavailable")
         self._set_button("wifi", "Turn off" if wifi is True else "Turn on", isinstance(wifi, bool))
+
+        ethernet = snapshot.get("ethernet")
+        if isinstance(ethernet, list):
+            summary = " · ".join(f"{item.name}: {item.state}" for item in ethernet)
+            self._set_status("ethernet", summary or "No adapter")
+        elif snapshot.get("ethernet_error"):
+            self._set_status("ethernet", "Unavailable")
+        else:
+            self._set_status("ethernet", "Unavailable")
 
         bluetooth = snapshot.get("bluetooth")
         self._set_status(
@@ -419,6 +878,23 @@ class MistShell(Gtk.Application):
             self._set_status("battery", "Unavailable")
         else:
             self._set_status("battery", "No battery")
+
+        brightness = snapshot.get("brightness")
+        if isinstance(brightness, BrightnessStatus):
+            if self.brightness_label is not None:
+                self.brightness_label.set_text(f"{brightness.percent}%")
+            if self.brightness_scale is not None:
+                if self.brightness_handler_id is not None:
+                    self.brightness_scale.handler_block(self.brightness_handler_id)
+                self.brightness_scale.set_value(float(brightness.percent))
+                if self.brightness_handler_id is not None:
+                    self.brightness_scale.handler_unblock(self.brightness_handler_id)
+                self.brightness_scale.set_sensitive(not self._action_running)
+        else:
+            if self.brightness_label is not None:
+                self.brightness_label.set_text("Unavailable")
+            if self.brightness_scale is not None:
+                self.brightness_scale.set_sensitive(False)
 
         audio = snapshot.get("audio")
         if isinstance(audio, AudioStatus):
@@ -449,6 +925,8 @@ class MistShell(Gtk.Application):
         self._action_running = True
         for button in self.action_buttons.values():
             button.set_sensitive(False)
+        if self.brightness_scale is not None:
+            self.brightness_scale.set_sensitive(False)
 
         def worker() -> None:
             error = ""

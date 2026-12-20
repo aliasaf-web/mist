@@ -1,0 +1,86 @@
+"""Packaging sanity checks that do not modify the host system."""
+
+from __future__ import annotations
+
+import os
+import tomllib
+import unittest
+import xml.etree.ElementTree as ET
+from pathlib import Path
+
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+class SessionPackagingTests(unittest.TestCase):
+    def test_greetd_starts_layer_shell_greeter_and_stops_compositor(self):
+        with (ROOT / "packaging/greetd/config.toml.example").open("rb") as config_file:
+            config = tomllib.load(config_file)
+
+        session = config["default_session"]
+        self.assertEqual(config["general"]["service"], "mist-wayland")
+        self.assertEqual(session["user"], "_greetd")
+        self.assertEqual(
+            session["command"],
+            'labwc -S \'gtkgreet -l -c "labwc -S /usr/bin/mist-session"\'',
+        )
+
+    def test_wayland_entry_uses_labwc_session_lifecycle(self):
+        desktop_entry = (ROOT / "packaging/wayland-sessions/mist.desktop").read_text()
+        self.assertIn("Exec=labwc -S /usr/bin/mist-session", desktop_entry)
+
+    def test_labwc_workspace_config_has_four_desktops_and_shortcuts(self):
+        root = ET.parse(ROOT / "packaging/labwc/rc.xml").getroot()
+        self.assertEqual(root.find("desktops").get("number"), "4")
+        keys = {node.get("key") for node in root.findall("./keyboard/keybind")}
+        self.assertTrue({"W-1", "W-2", "W-3", "W-4", "W-S-1", "W-S-2", "W-S-3", "W-S-4"} <= keys)
+        self.assertIsNotNone(root.find("./keyboard/default"))
+        commands = {node.get("key"): node.find("action").get("command") for node in root.findall("./keyboard/keybind") if node.find("action") is not None and node.find("action").get("name") == "Execute"}
+        self.assertIn("wpctl set-volume", commands["XF86AudioRaiseVolume"])
+        self.assertIn("wpctl set-mute", commands["XF86AudioMicMute"])
+        self.assertEqual(commands["XF86MonBrightnessDown"], "mist-brightness down")
+
+    def test_pam_sets_wayland_type_before_greetd_session_modules(self):
+        pam_stack = (ROOT / "packaging/pam/mist-wayland").read_text().splitlines()
+        pam_env_line = next(index for index, line in enumerate(pam_stack) if "pam_env.so" in line)
+        greetd_session_line = next(
+            index for index, line in enumerate(pam_stack) if line == "session include greetd"
+        )
+        self.assertLess(pam_env_line, greetd_session_line)
+        self.assertIn(
+            "XDG_SESSION_TYPE DEFAULT=wayland OVERRIDE=wayland",
+            (ROOT / "packaging/pam/mist-wayland.pam_env.conf").read_text(),
+        )
+
+    def test_installer_is_executable(self):
+        self.assertTrue(os.access(ROOT / "install.sh", os.X_OK))
+
+    def test_compatibility_report_launcher_is_executable(self):
+        self.assertTrue(os.access(ROOT / "bin/mist-doctor", os.X_OK))
+
+    def test_brightness_hotkey_helper_is_executable_and_installed(self):
+        self.assertTrue(os.access(ROOT / "bin/mist-brightness", os.X_OK))
+        installer = (ROOT / "install.sh").read_text()
+        self.assertIn('"$REPO_ROOT/bin/mist-brightness" /usr/bin/mist-brightness', installer)
+
+    def test_runtime_dependencies_include_small_device_settings_tools(self):
+        packages = (ROOT / "debian/mist-runtime-packages.txt").read_text().splitlines()
+        packages = {line.strip() for line in packages if line.strip() and not line.lstrip().startswith("#")}
+        self.assertTrue({"blueman", "wdisplays", "pavucontrol", "brightnessctl", "brightness-udev"} <= packages)
+
+    def test_installer_copies_network_module_and_uses_debian_greeter_account(self):
+        installer = (ROOT / "install.sh").read_text()
+        self.assertIn('"$REPO_ROOT/src/mist_shell/network.py" /usr/lib/mist/mist_shell/network.py', installer)
+        self.assertIn('"$REPO_ROOT/src/mist_shell/doctor.py" /usr/lib/mist/mist_shell/doctor.py', installer)
+        self.assertIn('"$REPO_ROOT/bin/mist-doctor" /usr/bin/mist-doctor', installer)
+        self.assertIn('"$REPO_ROOT/packaging/pam/mist-wayland" /etc/pam.d/mist-wayland', installer)
+        self.assertIn("GREETER_USER=_greetd", installer)
+        self.assertIn('usermod -a -G video "$TARGET_USER"', installer)
+        self.assertIn("id -nG", installer)
+        self.assertIn('getent group video >/dev/null', installer)
+        self.assertIn("video group not found; backlight brightness may not be writable", installer)
+        self.assertNotIn("useradd --system", installer)
+
+
+if __name__ == "__main__":
+    unittest.main()

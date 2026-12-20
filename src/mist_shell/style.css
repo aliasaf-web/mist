@@ -28,13 +28,6 @@
   min-width: 1px;
 }
 
-.workspace-chip {
-  color: #d9e4e3;
-  background: #1b292d;
-  border-radius: 10px;
-  padding: 6px 10px;
-}
-
 .clock {
   color: #d9e4e3;
   font-variant-numeric: tabular-nums;

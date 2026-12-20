@@ -1,7 +1,7 @@
 [Desktop Entry]
 Name=Mist
 Comment=Minimal custom Wayland desktop
-Exec=labwc -s /usr/bin/mist-session
+Exec=labwc -S /usr/bin/mist-session
 TryExec=labwc
 Type=Application
 DesktopNames=Mist

@@ -1,11 +1,16 @@
 # Review and test this file from a text console before enabling greetd.
 # Keep another working login route available until the graphical login is proven.
 
+[general]
+# Use a dedicated PAM stack to set XDG_SESSION_TYPE before pam_systemd opens
+# the user session. See packaging/pam/mist-wayland.
+service = "mist-wayland"
+
 [terminal]
 vt = 1
 
 [default_session]
-# gtkgreet runs as a Wayland layer-shell client inside labwc.
-# On successful login it asks greetd to start Mist's user session.
-command = "labwc -s 'gtkgreet -l -c \"labwc -s /usr/bin/mist-session\"'"
-user = "greeter"
+# labwc --session stops the greeter compositor after gtkgreet exits.
+# Mist's labwc session also exits cleanly when the Mist shell ends.
+command = "labwc -S 'gtkgreet -l -c \"labwc -S /usr/bin/mist-session\"'"
+user = "_greetd"

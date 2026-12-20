@@ -1,19 +1,34 @@
-# Debian stable packages for the current Mist session. Recheck package names
-# against the release being installed before using this list.
+# Minimal runtime for Mist on current Debian stable. Recheck names and package
+# versions against the Debian release being installed.
+# Wayland compositor, login, and terminal
 labwc
 greetd
 gtkgreet
 foot
+dbus-user-session
+# Mist shell
 python3-gi
 gir1.2-gtk-4.0
 libgtk4-layer-shell0
 gir1.2-gtk4layershell-1.0
+# System service bindings and daemons
 network-manager
+gir1.2-nm-1.0
 bluez
+blueman
 upower
+polkitd
+lxqt-policykit
+# Audio and Bluetooth audio
 pipewire-audio
-wireplumber
 pipewire-pulse
+wireplumber
+libspa-0.2-bluetooth
+# Session essentials
 mako-notifier
 swayidle
 swaylock
+brightnessctl
+brightness-udev
+wdisplays
+pavucontrol
