@@ -31,7 +31,13 @@ except (ImportError, ValueError, OSError) as exc:
     raise SystemExit(1) from exc
 
 from mist_shell.network import EthernetInterface, NetworkError, NetworkManagerController, WifiNetwork
-from mist_shell.preferences import PreferenceError, load_large_text, save_large_text
+from mist_shell.preferences import (
+    PreferenceError,
+    load_high_contrast,
+    load_large_text,
+    save_high_contrast,
+    save_large_text,
+)
 from mist_shell.power import LowBatteryAlert
 from mist_shell.services import (
     AudioStatus,
@@ -56,8 +62,10 @@ class MistShell(Gtk.Application):
         self.brightness_handler_id: int | None = None
         self.brightness_timer_id = 0
         self.large_text_enabled = load_large_text()
+        self.high_contrast_enabled = load_high_contrast()
         self.low_battery_alert = LowBatteryAlert()
         self.large_text_toggle: Gtk.CheckButton | None = None
+        self.high_contrast_toggle: Gtk.CheckButton | None = None
         self.dnd_toggle: Gtk.CheckButton | None = None
         self.dnd_handler_id: int | None = None
         self.notification_history_dialog: Gtk.Dialog | None = None
@@ -90,6 +98,7 @@ class MistShell(Gtk.Application):
         self._build_quick_panel()
         self._build_panel()
         self._apply_large_text()
+        self._apply_high_contrast()
         self._update_clock()
         GLib.timeout_add_seconds(20, self._update_clock)
         GLib.timeout_add_seconds(5, self._refresh_status)
@@ -125,6 +134,24 @@ class MistShell(Gtk.Application):
                 window.remove_css_class("large-text")
         if self.panel is not None:
             self.panel.set_default_size(900, 72 if self.large_text_enabled else 54)
+
+    def _high_contrast_toggled(self, toggle: Gtk.CheckButton) -> None:
+        self.high_contrast_enabled = toggle.get_active()
+        self._apply_high_contrast()
+        try:
+            save_high_contrast(self.high_contrast_enabled)
+        except PreferenceError as exc:
+            if self.error_label is not None:
+                self.error_label.set_text(str(exc))
+
+    def _apply_high_contrast(self) -> None:
+        for window in (self.panel, self.quick_panel):
+            if window is None:
+                continue
+            if self.high_contrast_enabled:
+                window.add_css_class("high-contrast")
+            else:
+                window.remove_css_class("high-contrast")
 
     def _dnd_toggled(self, toggle: Gtk.CheckButton) -> None:
         enabled = toggle.get_active()
@@ -348,6 +375,12 @@ class MistShell(Gtk.Application):
         self.large_text_toggle.set_active(self.large_text_enabled)
         self.large_text_toggle.connect("toggled", self._large_text_toggled)
         content.append(self.large_text_toggle)
+
+        self.high_contrast_toggle = Gtk.CheckButton(label="High contrast")
+        self.high_contrast_toggle.set_tooltip_text("Use stronger contrast in Mist's shell controls")
+        self.high_contrast_toggle.set_active(self.high_contrast_enabled)
+        self.high_contrast_toggle.connect("toggled", self._high_contrast_toggled)
+        content.append(self.high_contrast_toggle)
 
         self.dnd_toggle = Gtk.CheckButton(label="Do not disturb")
         self.dnd_toggle.set_tooltip_text("Hide incoming notifications until turned off")

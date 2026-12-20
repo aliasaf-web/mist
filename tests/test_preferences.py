@@ -9,7 +9,13 @@ import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
-from mist_shell.preferences import PreferenceError, load_large_text, save_large_text
+from mist_shell.preferences import (
+    PreferenceError,
+    load_high_contrast,
+    load_large_text,
+    save_high_contrast,
+    save_large_text,
+)
 
 
 class AccessibilityPreferenceTests(unittest.TestCase):
@@ -17,6 +23,7 @@ class AccessibilityPreferenceTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             config_home = Path(directory)
             self.assertFalse(load_large_text(config_home))
+            self.assertFalse(load_high_contrast(config_home))
             app_dir = config_home / "mist"
             app_dir.mkdir()
             (app_dir / "preferences.json").write_text("{broken", encoding="utf-8")
@@ -25,6 +32,7 @@ class AccessibilityPreferenceTests(unittest.TestCase):
                 json.dumps({"large_text": "yes"}), encoding="utf-8"
             )
             self.assertFalse(load_large_text(config_home))
+            self.assertFalse(load_high_contrast(config_home))
 
     def test_text_preference_round_trips_and_is_private(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -36,6 +44,17 @@ class AccessibilityPreferenceTests(unittest.TestCase):
             save_large_text(False, config_home)
             self.assertFalse(load_large_text(config_home))
             self.assertEqual(list(preference_file.parent.glob(".preferences-*")), [])
+
+    def test_high_contrast_round_trips_without_overwriting_text_size(self):
+        with tempfile.TemporaryDirectory() as directory:
+            config_home = Path(directory)
+            save_large_text(True, config_home)
+            save_high_contrast(True, config_home)
+            self.assertTrue(load_large_text(config_home))
+            self.assertTrue(load_high_contrast(config_home))
+            save_high_contrast(False, config_home)
+            self.assertTrue(load_large_text(config_home))
+            self.assertFalse(load_high_contrast(config_home))
 
     def test_only_boolean_values_can_be_saved(self):
         with tempfile.TemporaryDirectory() as directory:

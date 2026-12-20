@@ -70,6 +70,8 @@ class SessionPackagingTests(unittest.TestCase):
         self.assertIn("outline-color: #f4c95d", stylesheet)
         self.assertIn('popover.connect("notify::visible", self._apps_popover_visibility_changed)', shell)
         self.assertIn("self.apps_search.grab_focus()", shell)
+        self.assertIn('Gtk.CheckButton(label="High contrast")', shell)
+        self.assertIn(".high-contrast .panel", stylesheet)
 
     def test_mako_config_enables_bounded_history_and_do_not_disturb_mode(self):
         config = (ROOT / "config/mako/config").read_text()

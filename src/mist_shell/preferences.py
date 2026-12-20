@@ -6,6 +6,7 @@ import json
 import os
 import tempfile
 from pathlib import Path
+from typing import Any
 
 
 class PreferenceError(RuntimeError):
@@ -21,28 +22,39 @@ def _config_directory(config_home: Path | None = None) -> Path:
     return base / "mist"
 
 
-def load_large_text(config_home: Path | None = None) -> bool:
-    """Read the text-size preference; malformed or missing files use defaults."""
+def _read_preferences(config_home: Path | None = None) -> dict[str, Any]:
     try:
         preferences = json.loads((_config_directory(config_home) / "preferences.json").read_text("utf-8"))
     except (OSError, UnicodeError, json.JSONDecodeError):
-        return False
-    value = preferences.get("large_text") if isinstance(preferences, dict) else None
+        return {}
+    return preferences if isinstance(preferences, dict) else {}
+
+
+def load_large_text(config_home: Path | None = None) -> bool:
+    """Read the text-size preference; malformed or missing files use defaults."""
+    value = _read_preferences(config_home).get("large_text")
     return value if isinstance(value, bool) else False
 
 
-def save_large_text(enabled: bool, config_home: Path | None = None) -> None:
-    """Atomically save the accessibility setting with user-only file access."""
+def load_high_contrast(config_home: Path | None = None) -> bool:
+    """Read the high-contrast preference; malformed or missing files use defaults."""
+    value = _read_preferences(config_home).get("high_contrast")
+    return value if isinstance(value, bool) else False
+
+
+def _save_boolean(name: str, enabled: bool, config_home: Path | None = None) -> None:
     if not isinstance(enabled, bool):
-        raise ValueError("large_text must be a boolean")
+        raise ValueError(f"{name} must be a boolean")
     directory = _config_directory(config_home)
     temporary_path: str | None = None
     try:
         directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+        preferences = _read_preferences(config_home)
+        preferences[name] = enabled
         descriptor, temporary_path = tempfile.mkstemp(prefix=".preferences-", dir=directory)
         os.fchmod(descriptor, 0o600)
         with os.fdopen(descriptor, "w", encoding="utf-8") as stream:
-            json.dump({"large_text": enabled}, stream)
+            json.dump(preferences, stream)
             stream.write("\n")
             stream.flush()
             os.fsync(stream.fileno())
@@ -56,3 +68,13 @@ def save_large_text(enabled: bool, config_home: Path | None = None) -> None:
                 os.unlink(temporary_path)
             except OSError:
                 pass
+
+
+def save_large_text(enabled: bool, config_home: Path | None = None) -> None:
+    """Atomically save the text-size setting with user-only file access."""
+    _save_boolean("large_text", enabled, config_home)
+
+
+def save_high_contrast(enabled: bool, config_home: Path | None = None) -> None:
+    """Atomically save the contrast setting while preserving other settings."""
+    _save_boolean("high_contrast", enabled, config_home)
