@@ -31,6 +31,7 @@ except (ImportError, ValueError, OSError) as exc:
     raise SystemExit(1) from exc
 
 from mist_shell.network import EthernetInterface, NetworkError, NetworkManagerController, WifiNetwork
+from mist_shell.preferences import PreferenceError, load_large_text, save_large_text
 from mist_shell.services import (
     AudioStatus,
     BatteryStatus,
@@ -53,6 +54,12 @@ class MistShell(Gtk.Application):
         self.brightness_scale: Gtk.Scale | None = None
         self.brightness_handler_id: int | None = None
         self.brightness_timer_id = 0
+        self.large_text_enabled = load_large_text()
+        self.large_text_toggle: Gtk.CheckButton | None = None
+        self.dnd_toggle: Gtk.CheckButton | None = None
+        self.dnd_handler_id: int | None = None
+        self.notification_history_dialog: Gtk.Dialog | None = None
+        self.notification_history_view: Gtk.TextView | None = None
         self.wifi_dialog: Gtk.Dialog | None = None
         self.saved_wifi_dialog: Gtk.Dialog | None = None
         self.saved_wifi_list: Gtk.ListBox | None = None
@@ -80,6 +87,7 @@ class MistShell(Gtk.Application):
         self._load_styles()
         self._build_quick_panel()
         self._build_panel()
+        self._apply_large_text()
         self._update_clock()
         GLib.timeout_add_seconds(20, self._update_clock)
         GLib.timeout_add_seconds(5, self._refresh_status)
@@ -95,6 +103,84 @@ class MistShell(Gtk.Application):
             Gtk.StyleContext.add_provider_for_display(
                 display, provider, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION
             )
+
+    def _large_text_toggled(self, toggle: Gtk.CheckButton) -> None:
+        self.large_text_enabled = toggle.get_active()
+        self._apply_large_text()
+        try:
+            save_large_text(self.large_text_enabled)
+        except PreferenceError as exc:
+            if self.error_label is not None:
+                self.error_label.set_text(str(exc))
+
+    def _apply_large_text(self) -> None:
+        for window in (self.panel, self.quick_panel):
+            if window is None:
+                continue
+            if self.large_text_enabled:
+                window.add_css_class("large-text")
+            else:
+                window.remove_css_class("large-text")
+        if self.panel is not None:
+            self.panel.set_default_size(900, 72 if self.large_text_enabled else 54)
+
+    def _dnd_toggled(self, toggle: Gtk.CheckButton) -> None:
+        enabled = toggle.get_active()
+        self._run_action(lambda: self.services.set_notifications_do_not_disturb(enabled))
+
+    def _open_notification_history(self, _button: Gtk.Button) -> None:
+        if self.notification_history_dialog is not None:
+            self.notification_history_dialog.present()
+            return
+        dialog = Gtk.Dialog(title="Notification history", transient_for=self.quick_panel, modal=True)
+        dialog.set_default_size(520, 420)
+        content = dialog.get_content_area()
+        content.set_margin_top(14)
+        content.set_margin_bottom(14)
+        content.set_margin_start(14)
+        content.set_margin_end(14)
+        view = Gtk.TextView()
+        view.set_editable(False)
+        view.set_cursor_visible(False)
+        view.set_monospace(True)
+        view.set_wrap_mode(Gtk.WrapMode.WORD_CHAR)
+        view.get_buffer().set_text("Loading notification history…")
+        self.notification_history_view = view
+        scroller = Gtk.ScrolledWindow()
+        scroller.set_vexpand(True)
+        scroller.set_child(view)
+        content.append(scroller)
+        dialog.add_button("Close", Gtk.ResponseType.CLOSE)
+        dialog.connect("response", lambda current, _response: current.close())
+        dialog.connect("close-request", self._notification_history_closed)
+        self.notification_history_dialog = dialog
+        dialog.present()
+
+        def load_history() -> None:
+            try:
+                text = self.services.notification_history()
+                error = ""
+            except ServiceUnavailable as exc:
+                text = ""
+                error = str(exc)
+            GLib.idle_add(self._notification_history_loaded, dialog, text, error)
+
+        threading.Thread(target=load_history, daemon=True, name="mist-notification-history").start()
+
+    def _notification_history_loaded(self, dialog: Gtk.Dialog, text: str, error: str) -> bool:
+        if self.notification_history_dialog is not dialog or self.notification_history_view is None:
+            return GLib.SOURCE_REMOVE
+        if error:
+            content = f"Could not load notification history: {error}"
+        else:
+            content = text or "No notifications in history."
+        self.notification_history_view.get_buffer().set_text(content)
+        return GLib.SOURCE_REMOVE
+
+    def _notification_history_closed(self, _dialog: Gtk.Dialog) -> bool:
+        self.notification_history_dialog = None
+        self.notification_history_view = None
+        return False
 
     def _build_panel(self) -> None:
         self.panel = Gtk.ApplicationWindow(application=self)
@@ -244,6 +330,21 @@ class MistShell(Gtk.Application):
         subtitle.set_xalign(0)
         subtitle.add_css_class("muted")
         content.append(subtitle)
+
+        self.large_text_toggle = Gtk.CheckButton(label="Larger text")
+        self.large_text_toggle.set_tooltip_text("Increase text size across Mist")
+        self.large_text_toggle.set_active(self.large_text_enabled)
+        self.large_text_toggle.connect("toggled", self._large_text_toggled)
+        content.append(self.large_text_toggle)
+
+        self.dnd_toggle = Gtk.CheckButton(label="Do not disturb")
+        self.dnd_toggle.set_tooltip_text("Hide incoming notifications until turned off")
+        self.dnd_handler_id = self.dnd_toggle.connect("toggled", self._dnd_toggled)
+        content.append(self.dnd_toggle)
+        history_button = Gtk.Button(label="Notification history")
+        history_button.add_css_class("quiet-button")
+        history_button.connect("clicked", self._open_notification_history)
+        content.append(history_button)
 
         self._append_control_row(content, "Network", "wifi", "Wi-Fi")
         self._append_control_row(content, "Ethernet", "ethernet", None)
@@ -952,6 +1053,7 @@ class MistShell(Gtk.Application):
             "battery": self.services.battery_status,
             "brightness": self.services.brightness_status,
             "audio": self.services.audio_status,
+            "notifications": self.services.notifications_do_not_disturb,
         }
         if self.network_manager is not None:
             readers["ethernet"] = self.network_manager.ethernet_status
@@ -970,6 +1072,15 @@ class MistShell(Gtk.Application):
         wifi = snapshot.get("wifi")
         self._set_status("wifi", "On" if wifi is True else "Off" if wifi is False else "Unavailable")
         self._set_button("wifi", "Turn off" if wifi is True else "Turn on", isinstance(wifi, bool))
+
+        dnd_enabled = snapshot.get("notifications")
+        if self.dnd_toggle is not None:
+            if self.dnd_handler_id is not None:
+                self.dnd_toggle.handler_block(self.dnd_handler_id)
+            self.dnd_toggle.set_active(dnd_enabled is True)
+            if self.dnd_handler_id is not None:
+                self.dnd_toggle.handler_unblock(self.dnd_handler_id)
+            self.dnd_toggle.set_sensitive(isinstance(dnd_enabled, bool) and not self._action_running)
 
         ethernet = snapshot.get("ethernet")
         if isinstance(ethernet, list):
@@ -1043,6 +1154,8 @@ class MistShell(Gtk.Application):
         self._action_running = True
         for button in self.action_buttons.values():
             button.set_sensitive(False)
+        if self.dnd_toggle is not None:
+            self.dnd_toggle.set_sensitive(False)
         if self.brightness_scale is not None:
             self.brightness_scale.set_sensitive(False)
 

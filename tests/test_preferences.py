@@ -1,0 +1,54 @@
+"""Tests for the persisted large-text accessibility preference."""
+
+from __future__ import annotations
+
+import json
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+from mist_shell.preferences import PreferenceError, load_large_text, save_large_text
+
+
+class AccessibilityPreferenceTests(unittest.TestCase):
+    def test_missing_or_invalid_preferences_use_default(self):
+        with tempfile.TemporaryDirectory() as directory:
+            config_home = Path(directory)
+            self.assertFalse(load_large_text(config_home))
+            app_dir = config_home / "mist"
+            app_dir.mkdir()
+            (app_dir / "preferences.json").write_text("{broken", encoding="utf-8")
+            self.assertFalse(load_large_text(config_home))
+            (app_dir / "preferences.json").write_text(
+                json.dumps({"large_text": "yes"}), encoding="utf-8"
+            )
+            self.assertFalse(load_large_text(config_home))
+
+    def test_text_preference_round_trips_and_is_private(self):
+        with tempfile.TemporaryDirectory() as directory:
+            config_home = Path(directory)
+            save_large_text(True, config_home)
+            preference_file = config_home / "mist/preferences.json"
+            self.assertTrue(load_large_text(config_home))
+            self.assertEqual(preference_file.stat().st_mode & 0o777, 0o600)
+            save_large_text(False, config_home)
+            self.assertFalse(load_large_text(config_home))
+            self.assertEqual(list(preference_file.parent.glob(".preferences-*")), [])
+
+    def test_only_boolean_values_can_be_saved(self):
+        with tempfile.TemporaryDirectory() as directory:
+            with self.assertRaises(ValueError):
+                save_large_text("true", Path(directory))
+
+    def test_save_failure_has_actionable_error(self):
+        with tempfile.TemporaryDirectory() as directory:
+            not_a_directory = Path(directory) / "file"
+            not_a_directory.write_text("x", encoding="utf-8")
+            with self.assertRaises(PreferenceError):
+                save_large_text(True, not_a_directory)
+
+
+if __name__ == "__main__":
+    unittest.main()

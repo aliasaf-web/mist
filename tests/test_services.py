@@ -75,6 +75,58 @@ class SystemUtilityTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Unknown settings utility"):
             self.services_module.SystemServices.open_utility("arbitrary command")
 
+    def test_notification_mode_reads_mako_modes(self):
+        with patch.object(
+            self.services_module.SystemServices, "_run_makoctl", return_value="default\ndo-not-disturb"
+        ) as run:
+            enabled = self.services_module.SystemServices().notifications_do_not_disturb()
+        run.assert_called_once_with("mode")
+        self.assertTrue(enabled)
+
+    def test_notification_mode_toggle_uses_fixed_mode_and_option(self):
+        with patch.object(self.services_module.SystemServices, "_run_makoctl") as run:
+            services = self.services_module.SystemServices()
+            services.set_notifications_do_not_disturb(True)
+            run.assert_called_once_with("mode", "-a", "do-not-disturb")
+            services.set_notifications_do_not_disturb(False)
+            run.assert_called_with("mode", "-r", "do-not-disturb")
+            with self.assertRaises(ValueError):
+                services.set_notifications_do_not_disturb("yes")
+
+    def test_notification_history_uses_mako_native_human_readable_output(self):
+        with patch.object(
+            self.services_module.SystemServices, "_run_makoctl", return_value="App name: Mail\nSummary: New message"
+        ) as run:
+            history = self.services_module.SystemServices.notification_history()
+        run.assert_called_once_with("history")
+        self.assertIn("New message", history)
+
+    def test_notification_history_is_bounded(self):
+        with patch.object(self.services_module.SystemServices, "_run_makoctl", return_value="x" * 70000):
+            history = self.services_module.SystemServices.notification_history()
+        self.assertEqual(len(history), 65536)
+
+    def test_makoctl_is_invoked_with_fixed_arguments_and_timeout(self):
+        completed = types.SimpleNamespace(stdout="default\n")
+        with (
+            patch.object(self.services_module.shutil, "which", return_value="/usr/bin/makoctl"),
+            patch.object(self.services_module.subprocess, "run", return_value=completed) as run,
+        ):
+            output = self.services_module.SystemServices._run_makoctl("mode", "-a", "do-not-disturb")
+        self.assertEqual(output, "default")
+        args, kwargs = run.call_args
+        self.assertEqual(args[0], ["/usr/bin/makoctl", "mode", "-a", "do-not-disturb"])
+        self.assertTrue(kwargs["check"])
+        self.assertTrue(kwargs["capture_output"])
+        self.assertEqual(kwargs["timeout"], 3)
+
+    def test_missing_makoctl_reports_clear_error(self):
+        with patch.object(self.services_module.shutil, "which", return_value=None):
+            with self.assertRaisesRegex(
+                self.services_module.ServiceUnavailable, "makoctl command is not installed"
+            ):
+                self.services_module.SystemServices._run_makoctl("history")
+
     def test_brightness_status_parses_brightnessctl_machine_output(self):
         with patch.object(
             self.services_module.SystemServices,

@@ -14,3 +14,7 @@ layer=overlay
 default-timeout=5000
 ignore-timeout=0
 max-visible=4
+max-history=100
+
+[mode=do-not-disturb]
+invisible=1

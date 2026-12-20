@@ -74,6 +74,7 @@ install -d -m 0755 /usr/lib/mist/mist_shell
 install -m 0644 "$REPO_ROOT/src/mist_shell/__init__.py" /usr/lib/mist/mist_shell/__init__.py
 install -m 0644 "$REPO_ROOT/src/mist_shell/main.py" /usr/lib/mist/mist_shell/main.py
 install -m 0644 "$REPO_ROOT/src/mist_shell/network.py" /usr/lib/mist/mist_shell/network.py
+install -m 0644 "$REPO_ROOT/src/mist_shell/preferences.py" /usr/lib/mist/mist_shell/preferences.py
 install -m 0644 "$REPO_ROOT/src/mist_shell/doctor.py" /usr/lib/mist/mist_shell/doctor.py
 install -m 0644 "$REPO_ROOT/src/mist_shell/services.py" /usr/lib/mist/mist_shell/services.py
 install -m 0644 "$REPO_ROOT/src/mist_shell/style.css" /usr/lib/mist/mist_shell/style.css
