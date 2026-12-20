@@ -54,7 +54,7 @@ These entries show code progress only. They do not replace the tested checkboxes
 | Standard media/brightness keys | Default labwc config maps XF86 volume, mute, mic-mute, and brightness keys; brightness helper clamps 5–100% | Not tested; key names and hardware response vary by device |
 | Login/session configuration | Executable installer, gtkgreet/labwc lifecycle, and PAM Wayland environment config present | Not tested on Debian; recovery not exercised |
 | Compatibility diagnostics | `mist-doctor` reports distro/session/helper-command status and kernel-visible network, battery, Bluetooth, backlight, audio, input, and DRM devices; JSON supported | Tested against synthetic sysfs only; not a compatibility guarantee |
-| Accessibility — text size | Quick controls toggle larger text across Mist and persist the choice privately under the user's XDG config directory | Preference storage tested; GTK rendering and keyboard-only flow not run |
+| Accessibility — text size and keyboard focus | Quick controls toggle larger text across Mist and persist the choice privately under the user's XDG config directory; keyboard focus is visibly outlined and app search receives focus when opened | Preference storage tested; GTK rendering and complete keyboard-only flow not run |
 | Display/input settings | Displays button opens wdisplays; input settings are not implemented in Mist | Not tested; compositor protocol support and hardware behavior unknown |
 
 ## 1. Target hardware record

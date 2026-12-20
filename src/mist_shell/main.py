@@ -281,7 +281,17 @@ class MistShell(Gtk.Application):
 
         popover.set_child(content)
         button.set_popover(popover)
+        popover.connect("notify::visible", self._apps_popover_visibility_changed)
         self.apps_popover = popover
+
+    def _apps_popover_visibility_changed(self, popover: Gtk.Popover, _property) -> None:
+        if popover.get_visible():
+            GLib.idle_add(self._focus_app_search)
+
+    def _focus_app_search(self) -> bool:
+        if self.apps_popover is not None and self.apps_popover.get_visible() and self.apps_search is not None:
+            self.apps_search.grab_focus()
+        return GLib.SOURCE_REMOVE
 
     def _filter_apps(self, _entry: Gtk.SearchEntry) -> None:
         query = self.apps_search.get_text().strip().casefold() if self.apps_search else ""

@@ -63,6 +63,14 @@ class SessionPackagingTests(unittest.TestCase):
         installer = (ROOT / "install.sh").read_text()
         self.assertIn('"$REPO_ROOT/bin/mist-brightness" /usr/bin/mist-brightness', installer)
 
+    def test_keyboard_accessibility_has_visible_focus_and_app_search_focus(self):
+        stylesheet = (ROOT / "src/mist_shell/style.css").read_text()
+        shell = (ROOT / "src/mist_shell/main.py").read_text()
+        self.assertIn("button:focus", stylesheet)
+        self.assertIn("outline-color: #f4c95d", stylesheet)
+        self.assertIn('popover.connect("notify::visible", self._apps_popover_visibility_changed)', shell)
+        self.assertIn("self.apps_search.grab_focus()", shell)
+
     def test_mako_config_enables_bounded_history_and_do_not_disturb_mode(self):
         config = (ROOT / "config/mako/config").read_text()
         self.assertIn("max-history=100", config)
