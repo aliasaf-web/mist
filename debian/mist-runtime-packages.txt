@@ -17,6 +17,7 @@ gir1.2-nm-1.0
 bluez
 blueman
 upower
+orca
 polkitd
 lxqt-policykit
 # Audio and Bluetooth audio

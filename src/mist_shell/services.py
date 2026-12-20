@@ -192,6 +192,7 @@ class SystemServices:
             "bluetooth": ("blueman-manager", "Bluetooth device manager"),
             "display": ("wdisplays", "Display settings"),
             "audio": ("pavucontrol", "Audio settings"),
+            "screen-reader": ("orca", "Screen reader"),
         }
         if name not in commands:
             raise ValueError("Unknown settings utility")

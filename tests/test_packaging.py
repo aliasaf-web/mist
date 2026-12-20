@@ -75,6 +75,12 @@ class SessionPackagingTests(unittest.TestCase):
         self.assertIn("self._restore_toggle(toggle, self.large_text_handler_id", shell)
         self.assertIn("self._restore_toggle(toggle, self.high_contrast_handler_id", shell)
 
+    def test_accessibility_controls_offer_orca_on_demand(self):
+        shell = (ROOT / "src/mist_shell/main.py").read_text()
+        services = (ROOT / "src/mist_shell/services.py").read_text()
+        self.assertIn('Gtk.Button(label="Start screen reader")', shell)
+        self.assertIn('"screen-reader": ("orca", "Screen reader")', services)
+
     def test_mako_config_enables_bounded_history_and_do_not_disturb_mode(self):
         config = (ROOT / "config/mako/config").read_text()
         self.assertIn("max-history=100", config)
@@ -83,7 +89,7 @@ class SessionPackagingTests(unittest.TestCase):
     def test_runtime_dependencies_include_small_device_settings_tools(self):
         packages = (ROOT / "debian/mist-runtime-packages.txt").read_text().splitlines()
         packages = {line.strip() for line in packages if line.strip() and not line.lstrip().startswith("#")}
-        self.assertTrue({"blueman", "wdisplays", "pavucontrol", "brightnessctl", "brightness-udev"} <= packages)
+        self.assertTrue({"blueman", "wdisplays", "pavucontrol", "brightnessctl", "brightness-udev", "orca"} <= packages)
 
     def test_installer_copies_network_module_and_uses_debian_greeter_account(self):
         installer = (ROOT / "install.sh").read_text()
