@@ -722,8 +722,20 @@ class MistShell(Gtk.Application):
             title.set_hexpand(True)
             line.append(title)
 
+            has_saved_profile = False
+            if network.supported and self.network_manager is not None:
+                try:
+                    has_saved_profile = self.network_manager.has_saved_profile(network)
+                except (GLib.Error, NetworkError, RuntimeError, TypeError, ValueError):
+                    has_saved_profile = False
             button = Gtk.Button(
-                label="Connected" if network.active else "Connect" if network.supported else "Unsupported"
+                label="Connected"
+                if network.active
+                else "Reconnect"
+                if has_saved_profile
+                else "Connect"
+                if network.supported
+                else "Unsupported"
             )
             button.add_css_class("small-button")
             button.set_sensitive(not network.active and network.supported)
@@ -736,6 +748,13 @@ class MistShell(Gtk.Application):
         if not network.secure:
             self._connect_wifi(network, "")
             return
+        if self.network_manager is not None:
+            try:
+                if self.network_manager.has_saved_profile(network):
+                    self._connect_wifi(network, "")
+                    return
+            except (GLib.Error, NetworkError, RuntimeError, TypeError, ValueError):
+                pass
 
         dialog = Gtk.Dialog(title="Connect to Wi-Fi", transient_for=self.wifi_dialog, modal=True)
         dialog.add_button("Cancel", Gtk.ResponseType.CANCEL)

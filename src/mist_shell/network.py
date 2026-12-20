@@ -140,6 +140,30 @@ class NetworkManagerController:
                     strongest[ssid] = network
         return sorted(strongest.values(), key=lambda item: (not item.active, -item.signal, item.ssid.casefold()))
 
+    def _find_saved_profile(self, network: WifiNetwork):
+        wanted_ssid = network.ssid.encode("utf-8")
+        accepted_keys = {
+            "wpa-psk": {"wpa-psk", "sae"},
+            "sae": {"wpa-psk", "sae"},
+            "wpa-eap": {"wpa-eap"},
+        }.get(network.security_type, set())
+        for saved in self.client.get_connections() or []:
+            setting_wifi = saved.get_setting_wireless()
+            setting_security = saved.get_setting_wireless_security()
+            if setting_wifi is None or (setting_security is not None) != network.secure:
+                continue
+            saved_ssid = setting_wifi.get_ssid()
+            if saved_ssid is None or bytes(saved_ssid.get_data()) != wanted_ssid:
+                continue
+            if network.secure:
+                if setting_security.get_key_mgmt() not in accepted_keys:
+                    continue
+            return saved
+        return None
+
+    def has_saved_profile(self, network: WifiNetwork) -> bool:
+        return self._find_saved_profile(network) is not None
+
     def list_saved_networks(self) -> list[SavedWifiConnection]:
         saved_networks: list[SavedWifiConnection] = []
         for connection in self.client.get_connections() or []:
@@ -256,22 +280,8 @@ class NetworkManagerController:
         # Saved secrets stay under NetworkManager control. Allow a user to
         # reconnect without re-entering credentials or the CA certificate.
         if not password and not identity and not ca_certificate_path:
-            for saved in self.client.get_connections() or []:
-                setting_wifi = saved.get_setting_wireless()
-                setting_security = saved.get_setting_wireless_security()
-                if setting_wifi is None or (setting_security is not None) != network.secure:
-                    continue
-                saved_ssid = setting_wifi.get_ssid()
-                if saved_ssid is None or bytes(saved_ssid.get_data()) != ssid_bytes:
-                    continue
-                if network.secure:
-                    saved_key_mgmt = setting_security.get_key_mgmt()
-                    accepted_key_mgmt = (
-                        {"wpa-psk", "sae"} if network.security_type in {"wpa-psk", "sae"}
-                        else {network.security_type}
-                    )
-                    if saved_key_mgmt not in accepted_key_mgmt:
-                        continue
+            saved = self._find_saved_profile(network)
+            if saved is not None:
                 try:
                     self.client.activate_connection_async(
                         saved,

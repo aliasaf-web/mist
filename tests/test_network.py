@@ -278,11 +278,26 @@ class NetworkListTests(unittest.TestCase):
             active=False, access_point_path=ap.path, device_path=device.path,
         )
         results = []
+        self.assertTrue(controller.has_saved_profile(network))
         controller.connect_async(network, "", results.append)
         self.assertEqual(len(activation_calls), 1)
         self.assertIs(activation_calls[0][0], saved)
         self.assertEqual(added_calls, [])
         self.assertEqual(results, [])
+
+    def test_saved_profile_lookup_requires_matching_ssid_and_security(self):
+        saved = SimpleNamespace(
+            get_setting_wireless=lambda: SimpleNamespace(get_ssid=lambda: _Bytes(b"Other WiFi")),
+            get_setting_wireless_security=lambda: SimpleNamespace(get_key_mgmt=lambda: "wpa-eap"),
+        )
+        controller = self.controller_for([])
+        controller.client = SimpleNamespace(get_connections=lambda: [saved])
+        network = self.network_module.WifiNetwork(
+            ssid="Home", signal=40, secure=True, supported=True,
+            active=False, access_point_path="", device_path="/wifi-device",
+            security_type="wpa-psk",
+        )
+        self.assertFalse(controller.has_saved_profile(network))
 
     def test_lists_saved_wifi_profiles_without_exposing_secrets(self):
         saved_setting = SimpleNamespace(
