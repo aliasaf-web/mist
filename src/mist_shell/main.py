@@ -161,14 +161,16 @@ class MistShell(Gtk.Application):
         self.high_contrast_enabled = enabled
         self._apply_high_contrast()
 
+    def _apply_window_high_contrast(self, window: Gtk.Window) -> None:
+        if self.high_contrast_enabled:
+            window.add_css_class("high-contrast")
+        else:
+            window.remove_css_class("high-contrast")
+
     def _apply_high_contrast(self) -> None:
         for window in (self.panel, self.quick_panel):
-            if window is None:
-                continue
-            if self.high_contrast_enabled:
-                window.add_css_class("high-contrast")
-            else:
-                window.remove_css_class("high-contrast")
+            if window is not None:
+                self._apply_window_high_contrast(window)
 
     def _dnd_toggled(self, toggle: Gtk.CheckButton) -> None:
         enabled = toggle.get_active()
@@ -179,6 +181,7 @@ class MistShell(Gtk.Application):
             self.notification_history_dialog.present()
             return
         dialog = Gtk.Dialog(title="Notification history", transient_for=self.quick_panel, modal=True)
+        self._apply_window_high_contrast(dialog)
         dialog.set_default_size(520, 420)
         content = dialog.get_content_area()
         content.set_margin_top(14)
@@ -565,6 +568,7 @@ class MistShell(Gtk.Application):
             return
 
         dialog = Gtk.Dialog(title="Wi-Fi networks", transient_for=self.quick_panel, modal=True)
+        self._apply_window_high_contrast(dialog)
         dialog.set_default_size(440, 480)
         content = dialog.get_content_area()
         content.set_spacing(12)
@@ -629,6 +633,7 @@ class MistShell(Gtk.Application):
             self.saved_wifi_dialog.present()
             return
         dialog = Gtk.Dialog(title="Saved Wi-Fi networks", transient_for=self.wifi_dialog, modal=True)
+        self._apply_window_high_contrast(dialog)
         dialog.set_default_size(400, 360)
         content = dialog.get_content_area()
         content.set_spacing(10)
@@ -722,6 +727,7 @@ class MistShell(Gtk.Application):
             return
 
         dialog = Gtk.Dialog(title="Join a hidden Wi-Fi network", transient_for=self.wifi_dialog, modal=True)
+        self._apply_window_high_contrast(dialog)
         dialog.add_button("Cancel", Gtk.ResponseType.CANCEL)
         dialog.add_button("Connect", Gtk.ResponseType.ACCEPT)
         content = dialog.get_content_area()
@@ -937,6 +943,7 @@ class MistShell(Gtk.Application):
                 pass
 
         dialog = Gtk.Dialog(title="Connect to Wi-Fi", transient_for=self.wifi_dialog, modal=True)
+        self._apply_window_high_contrast(dialog)
         dialog.add_button("Cancel", Gtk.ResponseType.CANCEL)
         dialog.add_button("Connect", Gtk.ResponseType.ACCEPT)
         content = dialog.get_content_area()
@@ -1081,6 +1088,7 @@ class MistShell(Gtk.Application):
             transient_for=self.quick_panel,
             modal=True,
         )
+        self._apply_window_high_contrast(dialog)
         dialog.add_button("Cancel", Gtk.ResponseType.CANCEL)
         dialog.add_button("Continue", Gtk.ResponseType.ACCEPT)
         label = Gtk.Label(label=f"Do you want to {action.replace('poweroff', 'shut down').replace('reboot', 'restart')} this computer?")
