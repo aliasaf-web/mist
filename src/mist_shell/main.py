@@ -30,6 +30,7 @@ except (ImportError, ValueError, OSError) as exc:
     )
     raise SystemExit(1) from exc
 
+from mist_shell.keyboard import KeyboardLayout, KeyboardLayoutError, available_layouts, current_layout
 from mist_shell.network import EthernetInterface, NetworkError, NetworkManagerController, WifiNetwork
 from mist_shell.preferences import PreferenceError, load_large_text, save_large_text
 from mist_shell.power import LowBatteryAlert
@@ -62,6 +63,10 @@ class MistShell(Gtk.Application):
         self.dnd_handler_id: int | None = None
         self.notification_history_dialog: Gtk.Dialog | None = None
         self.notification_history_view: Gtk.TextView | None = None
+        self.keyboard_dialog: Gtk.Dialog | None = None
+        self.keyboard_search: Gtk.SearchEntry | None = None
+        self.keyboard_list: Gtk.ListBox | None = None
+        self.keyboard_layout_rows: dict[Gtk.ListBoxRow, KeyboardLayout] = {}
         self.wifi_dialog: Gtk.Dialog | None = None
         self.saved_wifi_dialog: Gtk.Dialog | None = None
         self.saved_wifi_list: Gtk.ListBox | None = None
@@ -365,6 +370,7 @@ class MistShell(Gtk.Application):
         self._append_brightness_control(content)
         self._append_audio_row(content)
         self._append_utility_buttons(content)
+        self._append_input_tools(content)
         self._append_session_controls(content)
 
         self.error_label = Gtk.Label(label="")
@@ -484,6 +490,117 @@ class MistShell(Gtk.Application):
             button.connect("clicked", self._open_utility, utility)
             row.append(button)
         parent.append(row)
+
+    def _append_input_tools(self, parent: Gtk.Box) -> None:
+        row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        label = Gtk.Label(label="Input")
+        label.set_xalign(0)
+        label.set_hexpand(True)
+        label.add_css_class("status-name")
+        row.append(label)
+        layout_button = Gtk.Button(label="Keyboard layout")
+        layout_button.set_tooltip_text("Choose the keyboard layout for this session")
+        layout_button.add_css_class("small-button")
+        layout_button.connect("clicked", self._open_keyboard_layout_dialog)
+        row.append(layout_button)
+        parent.append(row)
+
+    def _open_keyboard_layout_dialog(self, _button: Gtk.Button) -> None:
+        if self.keyboard_dialog is not None:
+            self.keyboard_dialog.present()
+            return
+        try:
+            layouts = available_layouts()
+            selected_layout = current_layout()
+        except KeyboardLayoutError as exc:
+            if self.error_label is not None:
+                self.error_label.set_text(str(exc))
+            return
+
+        dialog = Gtk.Dialog(title="Keyboard layout", transient_for=self.quick_panel, modal=True)
+        dialog.set_default_size(440, 460)
+        content = dialog.get_content_area()
+        content.set_spacing(10)
+        content.set_margin_top(16)
+        content.set_margin_bottom(16)
+        content.set_margin_start(16)
+        content.set_margin_end(16)
+        note = Gtk.Label(label="Select a layout. Mist asks labwc to reload the keyboard configuration.")
+        note.set_wrap(True)
+        note.set_xalign(0)
+        note.add_css_class("muted")
+        content.append(note)
+
+        search = Gtk.SearchEntry()
+        search.set_placeholder_text("Search layouts")
+        content.append(search)
+        layout_list = Gtk.ListBox()
+        layout_list.set_selection_mode(Gtk.SelectionMode.SINGLE)
+        self.keyboard_layout_rows = {}
+        selected_row: Gtk.ListBoxRow | None = None
+        for layout in layouts:
+            row = Gtk.ListBoxRow()
+            row.set_activatable(True)
+            row.set_selectable(True)
+            label = Gtk.Label(label=f"{layout.name} ({layout.code})")
+            label.set_xalign(0)
+            label.set_margin_top(6)
+            label.set_margin_bottom(6)
+            label.set_margin_start(8)
+            label.set_margin_end(8)
+            row.set_child(label)
+            layout_list.append(row)
+            self.keyboard_layout_rows[row] = layout
+            if layout.code == selected_layout:
+                selected_row = row
+        if selected_row is not None:
+            layout_list.select_row(selected_row)
+        search.connect("search-changed", self._filter_keyboard_layouts)
+        self.keyboard_search = search
+        self.keyboard_list = layout_list
+        scroller = Gtk.ScrolledWindow()
+        scroller.set_vexpand(True)
+        scroller.set_child(layout_list)
+        content.append(scroller)
+        dialog.add_button("Cancel", Gtk.ResponseType.CANCEL)
+        dialog.add_button("Apply", Gtk.ResponseType.ACCEPT)
+        dialog.connect("response", self._keyboard_layout_response)
+        dialog.connect("close-request", self._keyboard_layout_closed)
+        self.keyboard_dialog = dialog
+        dialog.present()
+        GLib.idle_add(self._focus_keyboard_search)
+
+    def _filter_keyboard_layouts(self, _entry: Gtk.SearchEntry) -> None:
+        query = self.keyboard_search.get_text().strip().casefold() if self.keyboard_search else ""
+        for row, layout in self.keyboard_layout_rows.items():
+            row.set_visible(not query or query in layout.code.casefold() or query in layout.name.casefold())
+
+    def _focus_keyboard_search(self) -> bool:
+        if self.keyboard_dialog is not None and self.keyboard_search is not None:
+            self.keyboard_search.grab_focus()
+        return GLib.SOURCE_REMOVE
+
+    def _keyboard_layout_response(self, dialog: Gtk.Dialog, response: int) -> None:
+        selected = self.keyboard_list.get_selected_row() if self.keyboard_list is not None else None
+        layout = self.keyboard_layout_rows.get(selected) if selected is not None else None
+        dialog.close()
+        if response != Gtk.ResponseType.ACCEPT:
+            return
+        if layout is None:
+            if self.error_label is not None:
+                self.error_label.set_text("Select a keyboard layout first.")
+            return
+        self._run_action(
+            lambda: self.services.set_keyboard_layout(layout.code),
+            success_message=f"Keyboard layout set to {layout.name}.",
+        )
+
+    def _keyboard_layout_closed(self, _dialog: Gtk.Dialog) -> bool:
+        self.keyboard_dialog = None
+        self.keyboard_search = None
+        self.keyboard_list = None
+        self.keyboard_layout_rows = {}
+        return False
 
     def _open_utility(self, _button: Gtk.Button, utility: str) -> None:
         try:
@@ -1165,7 +1282,7 @@ class MistShell(Gtk.Application):
             button.set_label(title)
             button.set_sensitive(enabled and not self._action_running)
 
-    def _run_action(self, operation) -> None:
+    def _run_action(self, operation, success_message: str = "") -> None:
         if self._action_running:
             return
         self._action_running = True
@@ -1182,14 +1299,17 @@ class MistShell(Gtk.Application):
                 operation()
             except (ServiceUnavailable, GLib.Error, OSError, ValueError) as exc:
                 error = str(exc)
-            GLib.idle_add(self._action_finished, error)
+            GLib.idle_add(self._action_finished, error, success_message)
 
         threading.Thread(target=worker, daemon=True, name="mist-action").start()
 
-    def _action_finished(self, error: str) -> bool:
+    def _action_finished(self, error: str, success_message: str = "") -> bool:
         self._action_running = False
-        if error and self.error_label is not None:
-            self.error_label.set_text(f"Could not change setting: {error}")
+        if self.error_label is not None:
+            if error:
+                self.error_label.set_text(f"Could not change setting: {error}")
+            elif success_message:
+                self.error_label.set_text(success_message)
         self._refresh_status()
         return False
 

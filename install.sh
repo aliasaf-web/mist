@@ -76,6 +76,7 @@ install -m 0644 "$REPO_ROOT/src/mist_shell/main.py" /usr/lib/mist/mist_shell/mai
 install -m 0644 "$REPO_ROOT/src/mist_shell/network.py" /usr/lib/mist/mist_shell/network.py
 install -m 0644 "$REPO_ROOT/src/mist_shell/preferences.py" /usr/lib/mist/mist_shell/preferences.py
 install -m 0644 "$REPO_ROOT/src/mist_shell/power.py" /usr/lib/mist/mist_shell/power.py
+install -m 0644 "$REPO_ROOT/src/mist_shell/keyboard.py" /usr/lib/mist/mist_shell/keyboard.py
 install -m 0644 "$REPO_ROOT/src/mist_shell/doctor.py" /usr/lib/mist/mist_shell/doctor.py
 install -m 0644 "$REPO_ROOT/src/mist_shell/services.py" /usr/lib/mist/mist_shell/services.py
 install -m 0644 "$REPO_ROOT/src/mist_shell/style.css" /usr/lib/mist/mist_shell/style.css

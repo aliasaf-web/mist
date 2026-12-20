@@ -2,6 +2,7 @@
 # versions against the Debian release being installed.
 # Wayland compositor, login, and terminal
 labwc
+xkb-data
 greetd
 gtkgreet
 foot

@@ -75,6 +75,28 @@ class SystemUtilityTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Unknown settings utility"):
             self.services_module.SystemServices.open_utility("arbitrary command")
 
+    def test_keyboard_layout_saves_and_reconfigures_labwc_without_a_shell(self):
+        with (
+            patch.object(self.services_module.shutil, "which", return_value="/usr/bin/labwc"),
+            patch.object(self.services_module, "save_layout") as save,
+            patch.object(self.services_module.subprocess, "run") as run,
+        ):
+            self.services_module.SystemServices.set_keyboard_layout("gb")
+        save.assert_called_once_with("gb")
+        args, kwargs = run.call_args
+        self.assertEqual(args[0], ["/usr/bin/labwc", "--reconfigure"])
+        self.assertTrue(kwargs["check"])
+        self.assertEqual(kwargs["timeout"], 4)
+
+    def test_keyboard_layout_rejects_missing_labwc(self):
+        with (
+            patch.object(self.services_module.shutil, "which", return_value=None),
+            patch.object(self.services_module, "save_layout") as save,
+        ):
+            with self.assertRaisesRegex(self.services_module.ServiceUnavailable, "labwc is not installed"):
+                self.services_module.SystemServices.set_keyboard_layout("gb")
+        save.assert_not_called()
+
     def test_notification_mode_reads_mako_modes(self):
         with patch.object(
             self.services_module.SystemServices, "_run_makoctl", return_value="default\ndo-not-disturb"
