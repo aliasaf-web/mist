@@ -1,0 +1,34 @@
+#!/bin/sh
+set -eu
+
+export XDG_SESSION_TYPE=wayland
+export XDG_SESSION_DESKTOP=mist
+export XDG_CURRENT_DESKTOP=Mist
+
+# Keep the session small: notifications, idle/lock handling, and Mist.
+mako_pid=
+swayidle_pid=
+if command -v mako >/dev/null 2>&1; then
+    mako >/dev/null 2>&1 &
+    mako_pid=$!
+fi
+if command -v swayidle >/dev/null 2>&1; then
+    swayidle -w timeout 300 'swaylock -f' before-sleep 'swaylock -f' >/dev/null 2>&1 &
+    swayidle_pid=$!
+fi
+
+cleanup() {
+    for pid in "$swayidle_pid" "$mako_pid"; do
+        if [ -n "$pid" ]; then
+            kill "$pid" 2>/dev/null || true
+        fi
+    done
+}
+trap cleanup EXIT HUP INT TERM
+
+ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+if command -v mist-shell >/dev/null 2>&1; then
+    mist-shell
+else
+    "$ROOT/bin/mist-shell"
+fi

@@ -1,0 +1,250 @@
+"""Small, fail-safe adapters for Debian system services used by Mist."""
+
+from __future__ import annotations
+
+import os
+import re
+import shutil
+import subprocess
+from dataclasses import dataclass
+from typing import Any
+
+import gi
+
+gi.require_version("Gio", "2.0")
+gi.require_version("GLib", "2.0")
+from gi.repository import Gio, GLib
+
+
+class ServiceUnavailable(RuntimeError):
+    """Raised when a system service or helper is not available."""
+
+
+@dataclass(frozen=True)
+class BatteryStatus:
+    percent: int
+    state: str
+
+
+@dataclass(frozen=True)
+class AudioStatus:
+    percent: int
+    muted: bool
+
+
+class SystemServices:
+    """Read and control basic system state through supported system APIs."""
+
+    _DBUS_TIMEOUT_MS = 1800
+
+    def _proxy(self, name: str, path: str, interface: str) -> Gio.DBusProxy:
+        try:
+            return Gio.DBusProxy.new_for_bus_sync(
+                Gio.BusType.SYSTEM,
+                Gio.DBusProxyFlags.NONE,
+                None,
+                name,
+                path,
+                interface,
+                None,
+            )
+        except GLib.Error as exc:
+            raise ServiceUnavailable(str(exc)) from exc
+
+    def _property(self, name: str, path: str, interface: str, property_name: str) -> Any:
+        proxy = self._proxy(name, path, interface)
+        value = proxy.get_cached_property(property_name)
+        if value is None:
+            raise ServiceUnavailable(f"{property_name} is not available")
+        return value.unpack()
+
+    def _set_property(
+        self,
+        name: str,
+        path: str,
+        interface: str,
+        property_name: str,
+        value: GLib.Variant,
+    ) -> None:
+        proxy = self._proxy(name, path, "org.freedesktop.DBus.Properties")
+        try:
+            proxy.call_sync(
+                "Set",
+                GLib.Variant("(ssv)", (interface, property_name, value)),
+                Gio.DBusCallFlags.NONE,
+                self._DBUS_TIMEOUT_MS,
+                None,
+            )
+        except GLib.Error as exc:
+            raise ServiceUnavailable(str(exc)) from exc
+
+    def wifi_enabled(self) -> bool:
+        manager = "org.freedesktop.NetworkManager"
+        manager_path = "/org/freedesktop/NetworkManager"
+        device_paths = self._property(
+            manager, manager_path, "org.freedesktop.NetworkManager", "Devices"
+        )
+        has_wifi = False
+        for device_path in device_paths:
+            device_type = self._property(
+                manager, device_path, "org.freedesktop.NetworkManager.Device", "DeviceType"
+            )
+            # NM_DEVICE_TYPE_WIFI is 2 in NetworkManager's public D-Bus API.
+            if int(device_type) == 2:
+                has_wifi = True
+                break
+        if not has_wifi:
+            raise ServiceUnavailable("No Wi-Fi adapter is available")
+        return bool(
+            self._property(
+                manager,
+                manager_path,
+                "org.freedesktop.NetworkManager",
+                "WirelessEnabled",
+            )
+        )
+
+    def set_wifi_enabled(self, enabled: bool) -> None:
+        self.wifi_enabled()  # Check that a Wi-Fi device exists first.
+        self._set_property(
+            "org.freedesktop.NetworkManager",
+            "/org/freedesktop/NetworkManager",
+            "org.freedesktop.NetworkManager",
+            "WirelessEnabled",
+            GLib.Variant("b", enabled),
+        )
+
+    def bluetooth_enabled(self) -> bool:
+        manager = self._proxy("org.bluez", "/", "org.freedesktop.DBus.ObjectManager")
+        try:
+            objects = manager.call_sync(
+                "GetManagedObjects",
+                None,
+                Gio.DBusCallFlags.NONE,
+                self._DBUS_TIMEOUT_MS,
+                None,
+            ).unpack()[0]
+        except GLib.Error as exc:
+            raise ServiceUnavailable(str(exc)) from exc
+
+        for object_path, interfaces in objects.items():
+            adapter = interfaces.get("org.bluez.Adapter1")
+            if adapter is not None:
+                self._bluetooth_adapter_path = object_path
+                powered = adapter.get("Powered")
+                if powered is None:
+                    break
+                return bool(powered.unpack() if isinstance(powered, GLib.Variant) else powered)
+        raise ServiceUnavailable("No Bluetooth adapter is available")
+
+    def set_bluetooth_enabled(self, enabled: bool) -> None:
+        self.bluetooth_enabled()  # Refresh and validate the adapter path.
+        self._set_property(
+            "org.bluez",
+            self._bluetooth_adapter_path,
+            "org.bluez.Adapter1",
+            "Powered",
+            GLib.Variant("b", enabled),
+        )
+
+    def battery_status(self) -> BatteryStatus | None:
+        path = "/org/freedesktop/UPower/devices/DisplayDevice"
+        try:
+            present = bool(
+                self._property("org.freedesktop.UPower", path, "org.freedesktop.UPower.Device", "IsPresent")
+            )
+            if not present:
+                return None
+            percentage = float(
+                self._property("org.freedesktop.UPower", path, "org.freedesktop.UPower.Device", "Percentage")
+            )
+            state_value = int(
+                self._property("org.freedesktop.UPower", path, "org.freedesktop.UPower.Device", "State")
+            )
+        except (TypeError, ValueError) as exc:
+            raise ServiceUnavailable("Battery status could not be read") from exc
+
+        # UPower DeviceState values are part of its public D-Bus API.
+        state = {
+            1: "Charging",
+            2: "Discharging",
+            3: "Empty",
+            4: "Full",
+            5: "Pending charge",
+            6: "Pending discharge",
+        }.get(state_value, "Unknown")
+        return BatteryStatus(percent=max(0, min(100, round(percentage))), state=state)
+
+    def audio_status(self) -> AudioStatus:
+        output = self._run_wpctl("get-volume", "@DEFAULT_AUDIO_SINK@")
+        match = re.search(r"Volume:\s*([0-9]+(?:\.[0-9]+)?)", output)
+        if not match:
+            raise ServiceUnavailable("Default audio output is not available")
+        percent = round(float(match.group(1)) * 100)
+        return AudioStatus(percent=max(0, min(150, percent)), muted="[MUTED]" in output)
+
+    def adjust_volume(self, amount: int) -> None:
+        if amount not in (-5, 5):
+            raise ValueError("Volume changes are limited to five percent")
+        sign = "+" if amount > 0 else "-"
+        self._run_wpctl("set-volume", "--limit", "1.5", "@DEFAULT_AUDIO_SINK@", f"5%{sign}")
+
+    def toggle_mute(self) -> None:
+        self._run_wpctl("set-mute", "@DEFAULT_AUDIO_SINK@", "toggle")
+
+    @staticmethod
+    def session_action(action: str) -> None:
+        if action == "lock":
+            command = "swaylock"
+            arguments = ["-f"]
+            wait = False
+        elif action == "logout":
+            command = "labwc"
+            arguments = ["--exit"]
+            wait = False
+        elif action in {"suspend", "reboot", "poweroff"}:
+            command = "systemctl"
+            arguments = [action]
+            wait = True
+        else:
+            raise ValueError("Unknown session action")
+
+        binary = shutil.which(command)
+        if not binary:
+            raise ServiceUnavailable(f"Required command is not installed: {command}")
+        try:
+            if wait:
+                subprocess.run(
+                    [binary, *arguments], check=True, timeout=12, env={**os.environ, "PATH": "/usr/bin:/bin"}
+                )
+            else:
+                subprocess.Popen(
+                    [binary, *arguments],
+                    stdin=subprocess.DEVNULL,
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                    start_new_session=True,
+                    env={**os.environ, "PATH": "/usr/bin:/bin"},
+                )
+        except (OSError, subprocess.SubprocessError) as exc:
+            raise ServiceUnavailable(str(exc)) from exc
+
+    @staticmethod
+    def _run_wpctl(*arguments: str) -> str:
+        binary = shutil.which("wpctl")
+        if not binary:
+            raise ServiceUnavailable("WirePlumber's wpctl tool is not installed")
+        try:
+            result = subprocess.run(
+                [binary, *arguments],
+                check=True,
+                capture_output=True,
+                text=True,
+                timeout=2,
+                env={**os.environ, "PATH": "/usr/bin:/bin", "LC_ALL": "C"},
+            )
+        except (OSError, subprocess.SubprocessError) as exc:
+            raise ServiceUnavailable(str(exc)) from exc
+        return result.stdout.strip()
+
+    _bluetooth_adapter_path = "/org/bluez/hci0"

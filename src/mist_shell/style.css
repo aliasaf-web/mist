@@ -1,0 +1,129 @@
+* {
+  font-family: "Inter", "Noto Sans", sans-serif;
+  font-size: 13px;
+}
+
+.panel-window,
+.quick-window {
+  background: transparent;
+}
+
+.panel {
+  min-height: 38px;
+  color: #edf2f3;
+  background: #11191d;
+  border: 1px solid #26343a;
+  border-radius: 16px;
+}
+
+.brand {
+  color: #a5e3cf;
+  font-size: 16px;
+  font-weight: 700;
+  letter-spacing: 0.4px;
+}
+
+.panel-divider {
+  background: #34464b;
+  min-width: 1px;
+}
+
+.workspace-chip {
+  color: #d9e4e3;
+  background: #1b292d;
+  border-radius: 10px;
+  padding: 6px 10px;
+}
+
+.clock {
+  color: #d9e4e3;
+  font-variant-numeric: tabular-nums;
+  padding: 0 8px;
+}
+
+.control-button {
+  color: #0f1b1a;
+  background: #a5e3cf;
+  border: 0;
+  border-radius: 10px;
+  padding: 8px 13px;
+  font-weight: 650;
+}
+
+.control-button:hover {
+  background: #c3f0e1;
+}
+
+.quiet-button,
+.small-button {
+  color: #d9e4e3;
+  background: #1b292d;
+  border: 1px solid #304247;
+  border-radius: 10px;
+  padding: 7px 10px;
+}
+
+.quiet-button:hover,
+.small-button:hover {
+  background: #26393d;
+}
+
+.small-button {
+  padding: 6px 9px;
+  font-size: 12px;
+}
+
+.apps-popover {
+  background: #11191d;
+}
+
+.app-list {
+  background: transparent;
+}
+
+.app-row {
+  color: #e3ebea;
+  border-radius: 9px;
+  padding: 7px 8px;
+}
+
+.app-row:hover {
+  background: #1b292d;
+}
+
+.quick-card {
+  color: #edf2f3;
+  background: #11191d;
+  border: 1px solid #2b3b40;
+  border-radius: 20px;
+  min-width: 310px;
+}
+
+.quick-title {
+  font-size: 20px;
+  font-weight: 700;
+  color: #f4f7f6;
+}
+
+.muted {
+  color: #93a6a6;
+  font-size: 12px;
+}
+
+.status-row {
+  padding: 10px 0;
+  border-bottom: 1px solid #26343a;
+}
+
+.status-name {
+  color: #e3ebea;
+  font-weight: 600;
+}
+
+.prototype-note {
+  color: #b7ccc7;
+  background: #1a292a;
+  border-radius: 10px;
+  padding: 10px 12px;
+  font-size: 12px;
+}
