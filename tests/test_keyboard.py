@@ -11,9 +11,11 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 from mist_shell.keyboard import (
     KeyboardLayoutError,
     available_layout_choices,
+    available_options,
     available_layouts,
     available_variants,
     current_layout,
+    current_options,
     save_layout,
 )
 
@@ -29,6 +31,10 @@ RULES = """! model
 ! variant
   dvorak         us: English (US, Dvorak)
   nodeadkeys     gb: English (UK, eliminate dead keys)
+
+! option
+  grp:alt_shift_toggle  Alt+Shift switches keyboard layout
+  compose:ralt          Right Alt is a compose key
 """
 
 
@@ -53,6 +59,18 @@ class KeyboardLayoutTests(unittest.TestCase):
             choices = available_layout_choices(rules)
             self.assertEqual(len(choices), len(available_layouts(rules)) + 2)
 
+    def test_reads_installed_keyboard_options(self):
+        with tempfile.TemporaryDirectory() as directory:
+            rules = Path(directory) / "evdev.lst"
+            rules.write_text(RULES, encoding="utf-8")
+            self.assertEqual(
+                [(option.code, option.name) for option in available_options(rules)],
+                [
+                    ("grp:alt_shift_toggle", "Alt+Shift switches keyboard layout"),
+                    ("compose:ralt", "Right Alt is a compose key"),
+                ],
+            )
+
     def test_current_layout_defaults_to_us_and_reads_existing_value(self):
         with tempfile.TemporaryDirectory() as directory:
             config_home = Path(directory)
@@ -60,9 +78,12 @@ class KeyboardLayoutTests(unittest.TestCase):
             environment = config_home / "labwc/environment"
             environment.parent.mkdir()
             environment.write_text(
-                "XKB_DEFAULT_LAYOUT=gb,us\nXKB_DEFAULT_VARIANT=nodeadkeys,dvorak\n", encoding="utf-8"
+                "XKB_DEFAULT_LAYOUT=gb,us\nXKB_DEFAULT_VARIANT=nodeadkeys,dvorak\n"
+                "XKB_DEFAULT_OPTIONS=grp:alt_shift_toggle\n",
+                encoding="utf-8",
             )
             self.assertEqual(current_layout(config_home), ("gb", "nodeadkeys"))
+            self.assertEqual(current_options(config_home), ["grp:alt_shift_toggle"])
 
     def test_saves_selected_layout_preserving_other_environment_and_private_mode(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -72,7 +93,8 @@ class KeyboardLayoutTests(unittest.TestCase):
             environment = config_home / "labwc/environment"
             environment.parent.mkdir()
             environment.write_text(
-                "# Keep the user's cursor setting\nXCURSOR_SIZE=24\nXKB_DEFAULT_LAYOUT=us\nLANG=C.UTF-8\n",
+                "# Keep the user's cursor setting\nXCURSOR_SIZE=24\nXKB_DEFAULT_LAYOUT=us\n"
+                "XKB_DEFAULT_OPTIONS=grp:alt_shift_toggle\nLANG=C.UTF-8\n",
                 encoding="utf-8",
             )
             save_layout("gb", config_home, rules)
@@ -80,6 +102,7 @@ class KeyboardLayoutTests(unittest.TestCase):
             self.assertIn("XCURSOR_SIZE=24", text)
             self.assertIn("LANG=C.UTF-8", text)
             self.assertIn("XKB_DEFAULT_LAYOUT=gb", text)
+            self.assertIn("XKB_DEFAULT_OPTIONS=grp:alt_shift_toggle", text)
             self.assertEqual(text.count("XKB_DEFAULT_LAYOUT="), 1)
             self.assertEqual(environment.stat().st_mode & 0o777, 0o600)
             self.assertEqual(current_layout(config_home), ("gb", ""))
@@ -100,6 +123,29 @@ class KeyboardLayoutTests(unittest.TestCase):
             self.assertNotIn("XKB_DEFAULT_VARIANT=", updated)
             self.assertEqual(current_layout(config_home), ("gb", ""))
 
+    def test_saves_and_clears_keyboard_options(self):
+        with tempfile.TemporaryDirectory() as directory:
+            config_home = Path(directory)
+            rules = config_home / "evdev.lst"
+            rules.write_text(RULES, encoding="utf-8")
+            save_layout(
+                "us",
+                config_home,
+                rules,
+                options=["grp:alt_shift_toggle", "compose:ralt"],
+            )
+            environment = config_home / "labwc/environment"
+            self.assertEqual(
+                current_options(config_home), ["grp:alt_shift_toggle", "compose:ralt"]
+            )
+            self.assertIn(
+                "XKB_DEFAULT_OPTIONS=grp:alt_shift_toggle,compose:ralt",
+                environment.read_text(encoding="utf-8"),
+            )
+            save_layout("gb", config_home, rules, options=[])
+            self.assertEqual(current_options(config_home), [])
+            self.assertNotIn("XKB_DEFAULT_OPTIONS=", environment.read_text(encoding="utf-8"))
+
     def test_rejects_unknown_or_injected_layout_value(self):
         with tempfile.TemporaryDirectory() as directory:
             config_home = Path(directory)
@@ -110,6 +156,10 @@ class KeyboardLayoutTests(unittest.TestCase):
                     save_layout(layout, config_home, rules)
             with self.assertRaises(ValueError):
                 save_layout("us", config_home, rules, variant="unknown")
+            with self.assertRaises(ValueError):
+                save_layout("us", config_home, rules, options=["unknown:injected"])
+            with self.assertRaises(ValueError):
+                save_layout("us", config_home, rules, options=["compose:ralt", "compose:ralt"])
 
     def test_refuses_to_replace_symlinked_environment_file(self):
         with tempfile.TemporaryDirectory() as directory:

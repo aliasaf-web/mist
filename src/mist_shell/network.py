@@ -254,6 +254,20 @@ class NetworkManagerController:
         if not pending:
             schedule_finish()
 
+    @staticmethod
+    def _certificate_uri(path: str, label: str, required: bool = True):
+        if not path.strip():
+            if required:
+                raise ValueError(f"Choose a {label} file.")
+            return None
+        try:
+            resolved = Path(path).expanduser().resolve(strict=True)
+            if not resolved.is_file() or not os.access(resolved, os.R_OK):
+                raise OSError("not a readable file")
+        except (OSError, RuntimeError, ValueError) as exc:
+            raise ValueError(f"Choose a readable {label} file: {exc}") from exc
+        return GLib.Bytes.new(resolved.as_uri().encode("utf-8") + b"\0")
+
     def connect_async(
         self,
         network: WifiNetwork,
@@ -261,6 +275,8 @@ class NetworkManagerController:
         callback: Callable[[str | None], None],
         identity: str = "",
         ca_certificate_path: str = "",
+        client_certificate_path: str = "",
+        private_key_path: str = "",
     ) -> None:
         supported_modes = {"wpa-psk", "sae", "wpa-eap"}
         if not network.supported or (network.secure and network.security_type not in supported_modes):
@@ -279,7 +295,13 @@ class NetworkManagerController:
 
         # Saved secrets stay under NetworkManager control. Allow a user to
         # reconnect without re-entering credentials or the CA certificate.
-        if not password and not identity and not ca_certificate_path:
+        if (
+            not password
+            and not identity
+            and not ca_certificate_path
+            and not client_certificate_path
+            and not private_key_path
+        ):
             saved = self._find_saved_profile(network)
             if saved is not None:
                 try:
@@ -297,6 +319,8 @@ class NetworkManagerController:
 
         password_bytes = password.encode("utf-8")
         ca_certificate = None
+        client_certificate = None
+        private_key = None
         if network.secure and network.security_type == "sae":
             if not 1 <= len(password_bytes) <= 63:
                 callback("The WPA3 password must be between 1 and 63 UTF-8 bytes.")
@@ -309,23 +333,34 @@ class NetworkManagerController:
                 callback("The Wi-Fi password must be 8–63 characters, or a 64-digit hexadecimal key.")
                 return
         elif network.secure and network.security_type == "wpa-eap":
-            allowed_phase2 = {"peap": {"mschapv2"}, "ttls": {"pap", "mschapv2"}}
+            allowed_phase2 = {
+                "peap": {"mschapv2"},
+                "ttls": {"pap", "mschapv2"},
+                "tls": {""},
+            }
             if network.eap_method not in allowed_phase2 or network.phase2_auth not in allowed_phase2[network.eap_method]:
                 callback("This enterprise authentication method is not supported.")
                 return
             if not identity.strip():
                 callback("An enterprise username is required.")
                 return
-            if not password_bytes or len(password_bytes) > 4096:
+            if network.eap_method == "tls":
+                if len(password_bytes) > 4096:
+                    callback("The private-key passphrase is too long.")
+            elif not password_bytes or len(password_bytes) > 4096:
                 callback("An enterprise password is required.")
                 return
             try:
-                ca_path = Path(ca_certificate_path).expanduser().resolve(strict=True)
-                if not ca_path.is_file() or not os.access(ca_path, os.R_OK):
-                    raise OSError("not a readable file")
-                ca_certificate = GLib.Bytes.new(ca_path.as_uri().encode("utf-8") + b"\0")
+                ca_certificate = self._certificate_uri(
+                    ca_certificate_path, "CA certificate", required=True
+                )
+                if network.eap_method == "tls":
+                    client_certificate = self._certificate_uri(
+                        client_certificate_path, "client certificate", required=True
+                    )
+                    private_key = self._certificate_uri(private_key_path, "private key", required=True)
             except (OSError, RuntimeError, ValueError) as exc:
-                callback(f"Choose a readable CA certificate file to validate the network server: {exc}")
+                callback(str(exc))
                 return
 
         wanted_ssid = ssid_bytes
@@ -353,9 +388,15 @@ class NetworkManagerController:
                 security_8021x = NM.Setting8021x.new()
                 security_8021x.set_property("eap", [network.eap_method])
                 security_8021x.set_property("identity", identity.strip())
-                security_8021x.set_property("password", password)
-                security_8021x.set_property("phase2-auth", network.phase2_auth)
                 security_8021x.set_property("ca-cert", ca_certificate)
+                if network.eap_method == "tls":
+                    security_8021x.set_property("client-cert", client_certificate)
+                    security_8021x.set_property("private-key", private_key)
+                    if password:
+                        security_8021x.set_property("private-key-password", password)
+                else:
+                    security_8021x.set_property("password", password)
+                    security_8021x.set_property("phase2-auth", network.phase2_auth)
                 connection.add_setting(security_8021x)
             else:
                 security.set_property("psk", password)

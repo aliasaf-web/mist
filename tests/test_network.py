@@ -233,6 +233,96 @@ class NetworkListTests(unittest.TestCase):
             expected_ca = ca_file.resolve().as_uri().encode("utf-8") + b"\0"
             self.assertEqual(enterprise.properties["ca-cert"].get_data(), expected_ca)
 
+    def test_enterprise_tls_profile_uses_client_certificate_and_private_key(self):
+        with tempfile.TemporaryDirectory() as directory:
+            ca_file = Path(directory) / "ca.pem"
+            client_file = Path(directory) / "client.pem"
+            key_file = Path(directory) / "private key.pem"
+            for path in (ca_file, client_file, key_file):
+                path.write_text("test PEM placeholder")
+            device = _Device([], path="/wifi-device")
+            profile = _FakeConnection()
+            calls = []
+            original_new = self.network_module.NM.SimpleConnection.new
+            self.network_module.NM.SimpleConnection.new = lambda: profile
+            try:
+                controller = self.network_module.NetworkManagerController.__new__(
+                    self.network_module.NetworkManagerController
+                )
+                controller.client = SimpleNamespace(
+                    get_object_by_path=lambda path: device if path == device.path else _AccessPoint(b"Campus", 80),
+                    get_connections=lambda: [],
+                    add_and_activate_connection_async=lambda *arguments: calls.append(arguments),
+                )
+                network = self.network_module.WifiNetwork(
+                    ssid="Campus", signal=80, secure=True, supported=True,
+                    active=False, access_point_path="/ap", device_path=device.path,
+                    security_type="wpa-eap", eap_method="tls", phase2_auth="",
+                )
+                results = []
+                controller.connect_async(
+                    network,
+                    "key-passphrase",
+                    results.append,
+                    "student@example.edu",
+                    str(ca_file),
+                    str(client_file),
+                    str(key_file),
+                )
+            finally:
+                self.network_module.NM.SimpleConnection.new = original_new
+
+            self.assertEqual(results, [])
+            self.assertEqual(len(calls), 1)
+            enterprise = next(
+                setting for setting in profile.settings
+                if setting.properties.get("eap") == ["tls"]
+            )
+            self.assertEqual(enterprise.properties["identity"], "student@example.edu")
+            self.assertEqual(enterprise.properties["private-key-password"], "key-passphrase")
+            self.assertNotIn("password", enterprise.properties)
+            self.assertNotIn("phase2-auth", enterprise.properties)
+            for property_name, path in (
+                ("ca-cert", ca_file),
+                ("client-cert", client_file),
+                ("private-key", key_file),
+            ):
+                expected = path.resolve().as_uri().encode("utf-8") + b"\0"
+                self.assertEqual(enterprise.properties[property_name].get_data(), expected)
+
+    def test_enterprise_tls_requires_client_certificate_and_key(self):
+        with tempfile.TemporaryDirectory() as directory:
+            ca_file = Path(directory) / "ca.pem"
+            client_file = Path(directory) / "client.pem"
+            ca_file.write_text("CA placeholder")
+            client_file.write_text("client placeholder")
+            device = _Device([], path="/wifi-device")
+            calls = []
+            controller = self.network_module.NetworkManagerController.__new__(
+                self.network_module.NetworkManagerController
+            )
+            controller.client = SimpleNamespace(
+                get_object_by_path=lambda path: device if path == device.path else _AccessPoint(b"Campus", 80),
+                get_connections=lambda: [],
+                add_and_activate_connection_async=lambda *arguments: calls.append(arguments),
+            )
+            network = self.network_module.WifiNetwork(
+                ssid="Campus", signal=80, secure=True, supported=True,
+                active=False, access_point_path="/ap", device_path=device.path,
+                security_type="wpa-eap", eap_method="tls", phase2_auth="",
+            )
+            for cert_path, key_path, expected in (
+                ("", "", "client certificate"),
+                (str(client_file), "", "private key"),
+            ):
+                errors = []
+                controller.connect_async(
+                    network, "", errors.append, "student", str(ca_file), cert_path, key_path
+                )
+                self.assertEqual(len(errors), 1)
+                self.assertIn(expected, errors[0])
+            self.assertEqual(calls, [])
+
     def test_enterprise_profile_rejects_missing_ca_certificate(self):
         device = _Device([], path="/wifi-device")
         calls = []
