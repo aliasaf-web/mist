@@ -160,12 +160,16 @@ class SystemUtilityTests(unittest.TestCase):
                 self.services_module.SystemServices._run_makoctl("history")
 
     def test_system_updates_open_an_explicit_interactive_terminal_flow(self):
+        def find_command(command, path=None):
+            return {"foot": "/usr/bin/foot", "sudo": "/usr/bin/sudo"}.get(command)
+
         with (
-            patch.object(self.services_module.shutil, "which", return_value="/usr/bin/foot") as which,
+            patch.object(self.services_module.shutil, "which", side_effect=find_command) as which,
             patch.object(self.services_module.subprocess, "Popen") as popen,
         ):
             self.services_module.SystemServices.open_updates_terminal()
-        which.assert_called_once_with("foot", path="/usr/bin:/bin")
+        self.assertEqual(which.call_args_list[0].args, ("foot",))
+        self.assertEqual(which.call_args_list[1].args, ("sudo",))
         args, kwargs = popen.call_args
         self.assertEqual(args[0][:4], ["/usr/bin/foot", "-e", "sh", "-c"])
         script = args[0][4]
@@ -180,6 +184,20 @@ class SystemUtilityTests(unittest.TestCase):
                 self.services_module.ServiceUnavailable, "foot terminal is not installed"
             ):
                 self.services_module.SystemServices.open_updates_terminal()
+
+    def test_system_updates_report_missing_sudo_without_opening_terminal(self):
+        def find_command(command, path=None):
+            return "/usr/bin/foot" if command == "foot" else None
+
+        with (
+            patch.object(self.services_module.shutil, "which", side_effect=find_command),
+            patch.object(self.services_module.subprocess, "Popen") as popen,
+        ):
+            with self.assertRaisesRegex(
+                self.services_module.ServiceUnavailable, "sudo is not installed"
+            ):
+                self.services_module.SystemServices.open_updates_terminal()
+        popen.assert_not_called()
 
     def test_brightness_status_parses_brightnessctl_machine_output(self):
         with patch.object(

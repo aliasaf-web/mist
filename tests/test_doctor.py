@@ -52,6 +52,8 @@ class CompatibilityReportTests(unittest.TestCase):
         self.assertEqual(keyed[("session", "Wayland display")].status, "PASS")
         self.assertEqual(keyed[("session", "Session type")].status, "PASS")
         self.assertEqual(keyed[("software", "Mist launchers")].status, "PASS")
+        self.assertEqual(keyed[("software", "System update authorization")].status, "INFO")
+        self.assertIn("verify that this user is authorized", keyed[("software", "System update authorization")].detail)
 
     def test_report_detects_present_and_absent_optional_hardware(self):
         wifi = self.make("sys/class/net/wlp1s0/wireless")
@@ -78,6 +80,9 @@ class CompatibilityReportTests(unittest.TestCase):
         self.assertIn("mist-shell", keyed[("software", "Mist launchers")].detail)
         self.assertEqual(keyed[("software", "Desktop helper commands")].status, "INFO")
         self.assertIn("orca", keyed[("software", "Desktop helper commands")].detail)
+        self.assertIn("foot", keyed[("software", "Desktop helper commands")].detail)
+        self.assertEqual(keyed[("software", "System update authorization")].status, "WARN")
+        self.assertIn("sudo is not installed", keyed[("software", "System update authorization")].detail)
 
     def test_report_marks_non_debian_release_as_warning_not_failure(self):
         (self.root / "etc/os-release").write_text('ID=ubuntu\nVERSION_CODENAME=noble\n')

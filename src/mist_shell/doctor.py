@@ -155,13 +155,21 @@ def collect_report(
 
     optional_commands = (
         "labwc", "greetd", "gtkgreet", "mako", "swayidle", "swaylock", "wpctl",
-        "brightnessctl", "blueman-manager", "wdisplays", "pavucontrol", "orca",
+        "brightnessctl", "blueman-manager", "wdisplays", "pavucontrol", "orca", "foot",
     )
     missing_commands = [command for command in optional_commands if shutil.which(command) is None]
     findings.append(Finding(
         "software", "Desktop helper commands", "PASS" if not missing_commands else "INFO",
         "All checked commands are available." if not missing_commands else
         "Not present in this environment: " + ", ".join(missing_commands) + ". Some are optional or hardware-dependent.",
+    ))
+
+    sudo_available = shutil.which("sudo") is not None
+    findings.append(Finding(
+        "software", "System update authorization", "INFO" if sudo_available else "WARN",
+        "sudo is present; verify that this user is authorized to use it."
+        if sudo_available else
+        "sudo is not installed; Mist's System updates control cannot run. Use an administrator-approved update method.",
     ))
 
     findings.extend(_hardware_findings(root))

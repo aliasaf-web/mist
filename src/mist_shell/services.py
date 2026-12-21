@@ -246,6 +246,10 @@ class SystemServices:
         binary = shutil.which("foot", path="/usr/bin:/bin")
         if not binary:
             raise ServiceUnavailable("The foot terminal is not installed")
+        if not shutil.which("sudo", path="/usr/bin:/bin"):
+            raise ServiceUnavailable(
+                "sudo is not installed; use an administrator-approved update method instead"
+            )
         script = (
             "sudo apt update && sudo apt upgrade; "
             "result=$?; "
