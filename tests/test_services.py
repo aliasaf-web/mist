@@ -159,6 +159,28 @@ class SystemUtilityTests(unittest.TestCase):
             ):
                 self.services_module.SystemServices._run_makoctl("history")
 
+    def test_system_updates_open_an_explicit_interactive_terminal_flow(self):
+        with (
+            patch.object(self.services_module.shutil, "which", return_value="/usr/bin/foot") as which,
+            patch.object(self.services_module.subprocess, "Popen") as popen,
+        ):
+            self.services_module.SystemServices.open_updates_terminal()
+        which.assert_called_once_with("foot", path="/usr/bin:/bin")
+        args, kwargs = popen.call_args
+        self.assertEqual(args[0][:4], ["/usr/bin/foot", "-e", "sh", "-c"])
+        script = args[0][4]
+        self.assertIn("sudo apt update && sudo apt upgrade", script)
+        self.assertIn("Press Enter to close this terminal", script)
+        self.assertFalse(kwargs.get("shell", False))
+        self.assertTrue(kwargs["start_new_session"])
+
+    def test_system_updates_report_missing_terminal(self):
+        with patch.object(self.services_module.shutil, "which", return_value=None):
+            with self.assertRaisesRegex(
+                self.services_module.ServiceUnavailable, "foot terminal is not installed"
+            ):
+                self.services_module.SystemServices.open_updates_terminal()
+
     def test_brightness_status_parses_brightnessctl_machine_output(self):
         with patch.object(
             self.services_module.SystemServices,

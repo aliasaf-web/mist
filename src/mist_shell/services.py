@@ -240,6 +240,32 @@ class SystemServices:
         except (OSError, subprocess.SubprocessError) as exc:
             raise ServiceUnavailable(str(exc)) from exc
 
+    @staticmethod
+    def open_updates_terminal() -> None:
+        """Open an interactive Debian update flow; apt still asks before upgrading."""
+        binary = shutil.which("foot", path="/usr/bin:/bin")
+        if not binary:
+            raise ServiceUnavailable("The foot terminal is not installed")
+        script = (
+            "sudo apt update && sudo apt upgrade; "
+            "result=$?; "
+            "printf '\\nUpdate command finished with status %s.\\n' \"$result\"; "
+            "printf 'Press Enter to close this terminal...'; "
+            "IFS= read -r _ || true; "
+            "exit \"$result\""
+        )
+        try:
+            subprocess.Popen(
+                [binary, "-e", "sh", "-c", script],
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                start_new_session=True,
+                env={**os.environ, "PATH": "/usr/bin:/bin"},
+            )
+        except (OSError, subprocess.SubprocessError) as exc:
+            raise ServiceUnavailable(str(exc)) from exc
+
     def battery_status(self) -> BatteryStatus | None:
         path = "/org/freedesktop/UPower/devices/DisplayDevice"
         try:

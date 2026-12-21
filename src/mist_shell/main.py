@@ -547,6 +547,7 @@ class MistShell(Gtk.Application):
         self._append_utility_buttons(content)
         self._append_accessibility_tools(content)
         self._append_input_tools(content)
+        self._append_maintenance_tools(content)
         self._append_session_controls(content)
 
         self.error_label = Gtk.Label(label="")
@@ -699,6 +700,55 @@ class MistShell(Gtk.Application):
         options_button.connect("clicked", self._open_keyboard_options_dialog)
         row.append(options_button)
         parent.append(row)
+
+    def _append_maintenance_tools(self, parent: Gtk.Box) -> None:
+        row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        label = Gtk.Label(label="Maintenance")
+        label.set_xalign(0)
+        label.set_hexpand(True)
+        label.add_css_class("status-name")
+        row.append(label)
+        updates_button = Gtk.Button(label="System updates")
+        updates_button.set_tooltip_text("Review and install updates from configured Debian repositories")
+        updates_button.add_css_class("small-button")
+        updates_button.connect("clicked", self._confirm_system_updates)
+        row.append(updates_button)
+        parent.append(row)
+
+    def _confirm_system_updates(self, _button: Gtk.Button) -> None:
+        dialog = Gtk.Dialog(
+            title="System updates",
+            transient_for=self.quick_panel,
+            modal=True,
+        )
+        self._apply_window_accessibility(dialog)
+        dialog.add_button("Cancel", Gtk.ResponseType.CANCEL)
+        dialog.add_button("Open terminal", Gtk.ResponseType.ACCEPT)
+        label = Gtk.Label(
+            label=(
+                "Mist will open a terminal to check for updates using Debian's package manager. "
+                "You will need administrator authorization and can review the proposed changes "
+                "before confirming the upgrade."
+            )
+        )
+        label.set_wrap(True)
+        label.set_margin_top(18)
+        label.set_margin_bottom(18)
+        label.set_margin_start(20)
+        label.set_margin_end(20)
+        dialog.get_content_area().append(label)
+        dialog.connect("response", self._system_updates_response)
+        dialog.present()
+
+    def _system_updates_response(self, dialog: Gtk.Dialog, response: int) -> None:
+        dialog.destroy()
+        if response != Gtk.ResponseType.ACCEPT:
+            return
+        try:
+            self.services.open_updates_terminal()
+        except (ServiceUnavailable, OSError) as exc:
+            if self.error_label is not None:
+                self.error_label.set_text(f"Could not open system updates: {exc}")
 
     def _open_keyboard_layout_dialog(self, _button: Gtk.Button) -> None:
         if self.keyboard_dialog is not None:

@@ -72,6 +72,10 @@ sudo systemctl set-default multi-user.target
 
 Restore the corresponding `/etc/greetd/*.pre-mist.*` or `/etc/pam.d/*.pre-mist.*` backups if they existed. The installer leaves those backups in place. Inspect `/var/lib/mist/install-state` before retrying an interrupted installation. After manually reviewing and recovering any partial changes, remove that marker to permit a fresh install; do not remove it before the machine's state is understood.
 
+## Updates and ongoing maintenance
+
+Mist includes a **System updates** control that opens an interactive terminal for `sudo apt update && sudo apt upgrade`. You must authorize the operation and review APT's proposed changes before confirming. Mist does not alter APT sources or automatically install updates. Read [MAINTENANCE.md](MAINTENANCE.md) for the update and recovery guidance, and verify the installed system's security repositories and privilege policy before relying on it.
+
 ## Important limits
 
 - The script currently accepts Debian 13 `trixie` only. It stops on other Debian releases rather than guessing package compatibility.

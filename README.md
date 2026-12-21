@@ -14,7 +14,7 @@ The project targets Debian stable and checks the current official documentation 
 
 - `DESKTOP_FEATURE_CHECKLIST.md` — hardware feature and test checklist, with a research log.
 - `docs/ARCHITECTURE.md` — current technical direction, progress, and known limits.
-- `docs/INSTALL.md`, `install.sh`, and `uninstall.sh` — Debian 13 install, recovery, and reversible uninstall; packages are intentionally retained during uninstall.
+- `docs/INSTALL.md`, `docs/MAINTENANCE.md`, `install.sh`, and `uninstall.sh` — Debian 13 install, interactive package updates, recovery, and reversible uninstall; packages are intentionally retained during uninstall.
 - `src/mist_shell/` — GTK4 Wayland shell and system-service adapters.
 - `bin/mist-shell` — development launcher.
 - `bin/mist-doctor` — read-only host, session, and hardware capability report; it does not prove a device works.

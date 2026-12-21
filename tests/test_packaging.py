@@ -153,6 +153,18 @@ class SessionPackagingTests(unittest.TestCase):
         self.assertIn("self.services.set_keyboard_layout(layout, variant, options)", shell)
         self.assertIn('"$REPO_ROOT/src/mist_shell/keyboard.py" /usr/lib/mist/mist_shell/keyboard.py', (ROOT / "install.sh").read_text())
 
+    def test_system_updates_require_confirmation_and_use_interactive_apt(self):
+        shell = (ROOT / "src/mist_shell/main.py").read_text()
+        services = (ROOT / "src/mist_shell/services.py").read_text()
+        maintenance = (ROOT / "docs/MAINTENANCE.md").read_text()
+        self.assertIn('Gtk.Button(label="System updates")', shell)
+        self.assertIn('dialog.add_button("Open terminal", Gtk.ResponseType.ACCEPT)', shell)
+        self.assertIn('"sudo apt update && sudo apt upgrade; "', services)
+        self.assertIn("You will need administrator authorization", shell)
+        self.assertIn("Mist does not install updates automatically", maintenance)
+        packages = (ROOT / "debian/mist-runtime-packages.txt").read_text()
+        self.assertIn("\nfoot\n", packages)
+
     def test_mako_config_enables_bounded_history_and_do_not_disturb_mode(self):
         config = (ROOT / "config/mako/config").read_text()
         self.assertIn("max-history=100", config)
