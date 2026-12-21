@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 import os
 import re
 import shutil
@@ -284,6 +285,8 @@ class SystemServices:
             state_value = int(
                 self._property("org.freedesktop.UPower", path, "org.freedesktop.UPower.Device", "State")
             )
+            if not math.isfinite(percentage):
+                raise ValueError("Battery percentage is not finite")
         except (TypeError, ValueError) as exc:
             raise ServiceUnavailable("Battery status could not be read") from exc
 

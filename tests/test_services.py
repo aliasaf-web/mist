@@ -199,6 +199,39 @@ class SystemUtilityTests(unittest.TestCase):
                 self.services_module.SystemServices.open_updates_terminal()
         popen.assert_not_called()
 
+    def test_battery_status_rejects_non_finite_percentages_cleanly(self):
+        for percentage in (float("nan"), float("inf"), float("-inf")):
+            with self.subTest(percentage=percentage):
+                def read_property(_name, _path, _interface, property_name):
+                    return {
+                        "IsPresent": True,
+                        "Percentage": percentage,
+                        "State": 2,
+                    }[property_name]
+
+                with patch.object(
+                    self.services_module.SystemServices,
+                    "_property",
+                    side_effect=read_property,
+                ):
+                    with self.assertRaisesRegex(
+                        self.services_module.ServiceUnavailable, "Battery status could not be read"
+                    ):
+                        self.services_module.SystemServices().battery_status()
+
+    def test_battery_status_clamps_finite_percentage_and_maps_state(self):
+        def read_property(_name, _path, _interface, property_name):
+            return {"IsPresent": True, "Percentage": 103.0, "State": 2}[property_name]
+
+        with patch.object(
+            self.services_module.SystemServices,
+            "_property",
+            side_effect=read_property,
+        ):
+            status = self.services_module.SystemServices().battery_status()
+        self.assertEqual(status.percent, 100)
+        self.assertEqual(status.state, "Discharging")
+
     def test_brightness_status_parses_brightnessctl_machine_output(self):
         with patch.object(
             self.services_module.SystemServices,
