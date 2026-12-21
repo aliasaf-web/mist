@@ -74,6 +74,7 @@ class CompatibilityReportTests(unittest.TestCase):
         self.assertEqual(keyed[("hardware", "Backlight")].status, "ABSENT")
         self.assertEqual(keyed[("hardware", "Graphics")].status, "PRESENT")
         self.assertEqual(keyed[("software", "Mist helper commands")].status, "INFO")
+        self.assertIn("orca", keyed[("software", "Mist helper commands")].detail)
 
     def test_report_marks_non_debian_release_as_warning_not_failure(self):
         (self.root / "etc/os-release").write_text('ID=ubuntu\nVERSION_CODENAME=noble\n')

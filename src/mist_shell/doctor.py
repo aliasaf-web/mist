@@ -145,7 +145,7 @@ def collect_report(
 
     required_commands = (
         "labwc", "greetd", "gtkgreet", "mako", "swayidle", "swaylock", "wpctl",
-        "brightnessctl", "blueman-manager", "wdisplays", "pavucontrol",
+        "brightnessctl", "blueman-manager", "wdisplays", "pavucontrol", "orca",
     )
     missing_commands = [command for command in required_commands if shutil.which(command) is None]
     findings.append(Finding(
