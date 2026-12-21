@@ -44,7 +44,7 @@ These entries show code progress only. They do not replace the tested checkboxes
 |---|---|---|
 | Wayland panel and clock | Implemented with persistent 12/24-hour format selection; graphical runtime test pending | Not tested |
 | Search and launch installed apps | Implemented with app icons/descriptions, refresh-on-open, matching across display/name, generic name, description, executable, and desktop keywords, and empty/no-results states; search logic unit-tested; graphical runtime test pending | Not tested |
-| Wi-Fi radio on/off | Implemented through NetworkManager D-Bus | Not tested |
+| Wi-Fi radio and connection state | Radio control uses NetworkManager D-Bus; quick panel shows current state and escaped active SSID via libnm | Not tested with live NetworkManager or hardware |
 | Ethernet status | Quick panel lists wired interfaces and reports connected, connecting, unplugged, or not connected states via libnm | Not tested with live NetworkManager or hardware |
 | Wi-Fi scan and connection | Basic libnm scan/list, visible open/WPA2/WPA3-personal and PEAP/TTLS/EAP-TLS enterprise activation, manual hidden-network joining, and listing/forgetting saved profiles; enterprise profiles require a CA certificate. Tests mock callbacks/profile construction; real libnm remains untested | Not tested; no GTK/libnm runtime or target device in this environment |
 | Bluetooth controls | Radio toggle aggregates and updates all BlueZ adapters; Devices button opens Blueman for scan/pair/connect | Not tested; external manager and target hardware unverified |

@@ -66,7 +66,28 @@ class NetworkManagerController:
             raise NetworkError(str(exc)) from exc
 
     def _wifi_devices(self):
-        return [device for device in self.client.get_devices() if int(device.get_device_type()) == 2]
+        return [device for device in (self.client.get_devices() or []) if int(device.get_device_type()) == 2]
+
+    def wifi_connection_status(self) -> str:
+        devices = self._wifi_devices()
+        if not devices:
+            raise NetworkError("No Wi-Fi adapter is available")
+
+        connecting = False
+        for device in devices:
+            state = int(device.get_state())
+            if state == 100:  # NM_DEVICE_STATE_ACTIVATED
+                active_ap = device.get_active_access_point()
+                if active_ap is not None:
+                    ssid = active_ap.get_ssid()
+                    if ssid is not None:
+                        name = _display_ssid(bytes(ssid.get_data()))
+                        if name:
+                            return f"Connected · {name}"
+                return "Connected"
+            if state in {40, 50, 60, 70, 80, 90}:
+                connecting = True
+        return "Connecting" if connecting else "Not connected"
 
     def first_wifi_device_path(self) -> str:
         devices = self._wifi_devices()

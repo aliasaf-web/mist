@@ -212,6 +212,15 @@ class SessionPackagingTests(unittest.TestCase):
         packages = (ROOT / "debian/mist-runtime-packages.txt").read_text()
         self.assertIn("\nfoot\n", packages)
 
+    def test_wifi_panel_shows_connection_name_and_status(self):
+        shell = (ROOT / "src/mist_shell/main.py").read_text()
+        network = (ROOT / "src/mist_shell/network.py").read_text()
+        self.assertIn("self.network_manager.wifi_connection_status", shell)
+        self.assertIn("except (ServiceUnavailable, NetworkError", shell)
+        self.assertIn("wifi_connection if isinstance(wifi_connection, str)", shell)
+        self.assertIn('return f"Connected · {name}"', network)
+        self.assertIn('return "Connecting" if connecting else "Not connected"', network)
+
     def test_microphone_mute_is_visible_and_reads_real_default_source(self):
         shell = (ROOT / "src/mist_shell/main.py").read_text()
         services = (ROOT / "src/mist_shell/services.py").read_text()

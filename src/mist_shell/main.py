@@ -1740,10 +1740,11 @@ class MistShell(Gtk.Application):
         }
         if self.network_manager is not None:
             readers["ethernet"] = self.network_manager.ethernet_status
+            readers["wifi_connection"] = self.network_manager.wifi_connection_status
         for key, reader in readers.items():
             try:
                 snapshot[key] = reader()
-            except (ServiceUnavailable, GLib.Error, OSError) as exc:
+            except (ServiceUnavailable, NetworkError, GLib.Error, OSError, TypeError, ValueError) as exc:
                 snapshot[key] = None
                 snapshot[f"{key}_error"] = str(exc)
         GLib.idle_add(self._apply_status, snapshot)
@@ -1753,7 +1754,14 @@ class MistShell(Gtk.Application):
         self._refreshing = False
 
         wifi = snapshot.get("wifi")
-        self._set_status("wifi", "On" if wifi is True else "Off" if wifi is False else "Unavailable")
+        wifi_connection = snapshot.get("wifi_connection")
+        if wifi is True:
+            wifi_status = wifi_connection if isinstance(wifi_connection, str) else "On"
+        elif wifi is False:
+            wifi_status = "Off"
+        else:
+            wifi_status = "Unavailable"
+        self._set_status("wifi", wifi_status)
         self._set_button("wifi", "Turn off" if wifi is True else "Turn on", isinstance(wifi, bool))
 
         dnd_enabled = snapshot.get("notifications")

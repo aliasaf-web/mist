@@ -186,6 +186,39 @@ class NetworkListTests(unittest.TestCase):
             "enp3s0": "Connecting",
         })
 
+    def test_wifi_connection_status_shows_active_ssid_and_states_safely(self):
+        active_device = SimpleNamespace(
+            get_device_type=lambda: 2,
+            get_state=lambda: 100,
+            get_active_access_point=lambda: _AccessPoint(bytes((76, 97, 98, 27, 87, 105, 70, 105)), 85),
+        )
+        controller = self.controller_for([active_device])
+        self.assertEqual(
+            controller.wifi_connection_status(), "Connected · Lab" + chr(92) + "u001bWiFi"
+        )
+
+        connecting_device = SimpleNamespace(
+            get_device_type=lambda: 2,
+            get_state=lambda: 70,
+            get_active_access_point=lambda: None,
+        )
+        self.assertEqual(
+            self.controller_for([connecting_device]).wifi_connection_status(), "Connecting"
+        )
+
+        idle_device = SimpleNamespace(
+            get_device_type=lambda: 2,
+            get_state=lambda: 30,
+            get_active_access_point=lambda: None,
+        )
+        self.assertEqual(
+            self.controller_for([idle_device]).wifi_connection_status(), "Not connected"
+        )
+
+    def test_wifi_connection_status_rejects_missing_adapter(self):
+        with self.assertRaisesRegex(self.network_module.NetworkError, "No Wi-Fi adapter"):
+            self.controller_for([]).wifi_connection_status()
+
     def test_enterprise_profile_requires_ca_and_builds_peap_mschapv2(self):
         with tempfile.TemporaryDirectory() as directory:
             ca_file = Path(directory) / "enterprise CA.pem"
