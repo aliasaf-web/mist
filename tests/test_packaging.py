@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import subprocess
+import tempfile
 import tomllib
 import unittest
 import xml.etree.ElementTree as ET
@@ -29,6 +30,49 @@ class SessionPackagingTests(unittest.TestCase):
     def test_wayland_entry_uses_labwc_session_lifecycle(self):
         desktop_entry = (ROOT / "packaging/wayland-sessions/mist.desktop").read_text()
         self.assertIn("Exec=labwc -S /usr/bin/mist-session", desktop_entry)
+
+    def test_session_writes_private_log_and_rotates_oversized_previous_log(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            temp = Path(temp_dir)
+            home = temp / "home"
+            state_home = temp / "state"
+            fake_bin = temp / "bin"
+            (home / ".local").mkdir(parents=True)
+            fake_bin.mkdir()
+            fake_shell = fake_bin / "mist-shell"
+            fake_shell.write_text("#!/bin/sh\nprintf 'shell diagnostic\n'\n")
+            fake_shell.chmod(0o755)
+            for helper in ("mako", "swayidle", "lxqt-policykit-agent"):
+                helper_path = fake_bin / helper
+                helper_path.write_text("#!/bin/sh\nexit 0\n")
+                helper_path.chmod(0o755)
+
+            log_dir = state_home / "mist"
+            log_dir.mkdir(parents=True)
+            old_log = log_dir / "session.log"
+            old_log.write_bytes(b"x" * (1024 * 1024 + 1))
+            env = {
+                **os.environ,
+                "HOME": str(home),
+                "XDG_STATE_HOME": str(state_home),
+                "PATH": f"{fake_bin}:/usr/bin:/bin",
+            }
+            result = subprocess.run(
+                ["sh", str(ROOT / "bin/mist-session")],
+                check=False,
+                capture_output=True,
+                text=True,
+                env=env,
+                timeout=10,
+            )
+
+            self.assertEqual(result.returncode, 0, result.stderr)
+            rotated = log_dir / "session.log.1"
+            self.assertEqual(rotated.stat().st_size, 1024 * 1024 + 1)
+            self.assertEqual((log_dir / "session.log").stat().st_mode & 0o777, 0o600)
+            self.assertEqual(log_dir.stat().st_mode & 0o777, 0o700)
+            self.assertIn("Mist session started", (log_dir / "session.log").read_text())
+            self.assertIn("shell diagnostic", (log_dir / "session.log").read_text())
 
     def test_labwc_workspace_config_has_four_desktops_and_shortcuts(self):
         root = ET.parse(ROOT / "packaging/labwc/rc.xml").getroot()

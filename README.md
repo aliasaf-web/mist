@@ -18,7 +18,7 @@ The project targets Debian stable and checks the current official documentation 
 - `src/mist_shell/` — GTK4 Wayland shell and system-service adapters.
 - `bin/mist-shell` — development launcher.
 - `bin/mist-doctor` — read-only host, session, and hardware capability report; it does not prove a device works.
-- `bin/mist-session` — session startup for Mist, notifications, and idle locking.
+- `bin/mist-session` — session startup for Mist, notifications, idle locking, and a private per-user troubleshooting log.
 - `packaging/` — Wayland session entry, labwc workspace shortcuts, greetd example, and PAM session environment.
 - `debian/mist-runtime-packages.txt` — current minimal runtime package list.
 - `tests/` — standard-library unit and packaging checks; no live system-service or hardware tests yet.
