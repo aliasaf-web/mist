@@ -495,6 +495,37 @@ class NetworkListTests(unittest.TestCase):
         self.assertTrue(next(network for network in networks if network.ssid == "Active").active)
         self.assertEqual(networks[0].ssid, "Active")
 
+    def test_non_utf8_and_control_characters_in_ssids_are_displayed_safely_and_connect(self):
+        raw_ssid = b"Cafe\xff\nGuest"
+        access_point = _AccessPoint(raw_ssid, 75, path="/odd-ap")
+        device = _Device([access_point], path="/wifi-device")
+        profile = _FakeConnection()
+        original_new = self.network_module.NM.SimpleConnection.new
+        self.network_module.NM.SimpleConnection.new = lambda: profile
+        try:
+            controller = self.network_module.NetworkManagerController.__new__(
+                self.network_module.NetworkManagerController
+            )
+            controller.client = SimpleNamespace(
+                get_devices=lambda: [device],
+                get_object_by_path={device.path: device, access_point.path: access_point}.get,
+                get_connections=lambda: [],
+                add_and_activate_connection_async=lambda *_arguments: None,
+            )
+            network = controller.list_networks()[0]
+            self.assertEqual(network.ssid, "Cafe�\\u000aGuest")
+            self.assertEqual(network.raw_ssid, raw_ssid)
+            results = []
+            controller.connect_async(network, "", results.append)
+        finally:
+            self.network_module.NM.SimpleConnection.new = original_new
+
+        self.assertEqual(results, [])
+        wifi_setting = next(
+            setting for setting in profile.settings if "ssid" in setting.properties
+        )
+        self.assertEqual(wifi_setting.properties["ssid"].get_data(), raw_ssid)
+
     def test_same_ssid_advertising_personal_and_enterprise_is_not_collapsed(self):
         personal_ap = _AccessPoint(b"Campus", 65, rsn=0x100, path="/personal")
         enterprise_ap = _AccessPoint(b"Campus", 90, rsn=0x400, path="/enterprise")

@@ -31,6 +31,7 @@ class WifiNetwork:
     security_type: str = "wpa-psk"
     eap_method: str = "peap"
     phase2_auth: str = "mschapv2"
+    raw_ssid: bytes | None = None
 
 
 @dataclass(frozen=True)
@@ -44,6 +45,15 @@ class SavedWifiConnection:
 class EthernetInterface:
     name: str
     state: str
+
+
+def _display_ssid(raw_ssid: bytes) -> str:
+    """Decode an SSID for labels while escaping control and bidirectional characters."""
+    decoded = raw_ssid.decode("utf-8", errors="replace")
+    return "".join(
+        character if character.isprintable() else f"\\u{ord(character):04x}"
+        for character in decoded
+    )
 
 
 class NetworkManagerController:
@@ -86,7 +96,7 @@ class NetworkManagerController:
         if not devices:
             raise NetworkError("No Wi-Fi adapter is available")
 
-        strongest: dict[tuple[str, str], WifiNetwork] = {}
+        strongest: dict[tuple[bytes, str], WifiNetwork] = {}
         for device in devices:
             active_ap = device.get_active_access_point()
             active_path = active_ap.get_path() if active_ap is not None else None
@@ -94,10 +104,10 @@ class NetworkManagerController:
                 ssid_bytes = ap.get_ssid()
                 if ssid_bytes is None:
                     continue
-                raw_ssid = ssid_bytes.get_data()
+                raw_ssid = bytes(ssid_bytes.get_data())
                 if not raw_ssid:
                     continue
-                ssid = bytes(raw_ssid).decode("utf-8", errors="replace")
+                ssid = _display_ssid(raw_ssid)
                 if not ssid:
                     continue
                 flags = int(ap.get_flags())
@@ -130,9 +140,10 @@ class NetworkManagerController:
                     access_point_path=ap.get_path(),
                     device_path=device.get_path(),
                     security_type=security_type,
+                    raw_ssid=raw_ssid,
                 )
                 security_key = network.security_type if network.secure else "open"
-                network_key = (ssid, security_key)
+                network_key = (raw_ssid, security_key)
                 previous = strongest.get(network_key)
                 score = (network.active, network.supported, network.signal)
                 previous_score = (
@@ -151,7 +162,7 @@ class NetworkManagerController:
         )
 
     def _find_saved_profile(self, network: WifiNetwork):
-        wanted_ssid = network.ssid.encode("utf-8")
+        wanted_ssid = network.raw_ssid or network.ssid.encode("utf-8")
         accepted_keys = {
             "wpa-psk": {"wpa-psk", "sae"},
             "sae": {"wpa-psk", "sae"},
@@ -190,7 +201,7 @@ class NetworkManagerController:
             saved_networks.append(SavedWifiConnection(
                 uuid=setting_connection.get_uuid(),
                 connection_id=setting_connection.get_id() or "Saved Wi-Fi",
-                ssid=raw_ssid.decode("utf-8", errors="replace"),
+                ssid=_display_ssid(raw_ssid),
             ))
         return sorted(saved_networks, key=lambda item: item.ssid.casefold())
 
@@ -292,7 +303,7 @@ class NetworkManagerController:
         if not network.supported or (network.secure and network.security_type not in supported_modes):
             callback("This network uses a security mode Mist does not support.")
             return
-        ssid_bytes = network.ssid.encode("utf-8")
+        ssid_bytes = network.raw_ssid or network.ssid.encode("utf-8")
         if not 1 <= len(ssid_bytes) <= 32:
             callback("The network name must be between 1 and 32 UTF-8 bytes.")
             return
