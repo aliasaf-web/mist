@@ -134,6 +134,7 @@ trap - EXIT HUP INT TERM
 # Put Mist's Python module and launchers in standard system locations.
 install -d -m 0755 /usr/lib/mist/mist_shell
 install -m 0644 "$REPO_ROOT/src/mist_shell/__init__.py" /usr/lib/mist/mist_shell/__init__.py
+install -m 0644 "$REPO_ROOT/src/mist_shell/applications.py" /usr/lib/mist/mist_shell/applications.py
 install -m 0644 "$REPO_ROOT/src/mist_shell/main.py" /usr/lib/mist/mist_shell/main.py
 install -m 0644 "$REPO_ROOT/src/mist_shell/network.py" /usr/lib/mist/mist_shell/network.py
 install -m 0644 "$REPO_ROOT/src/mist_shell/preferences.py" /usr/lib/mist/mist_shell/preferences.py

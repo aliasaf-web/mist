@@ -30,6 +30,7 @@ except (ImportError, ValueError, OSError) as exc:
     )
     raise SystemExit(1) from exc
 
+from mist_shell.applications import application_search_text, matches_application
 from mist_shell.keyboard import (
     KeyboardLayout,
     KeyboardLayoutError,
@@ -103,6 +104,7 @@ class MistShell(Gtk.Application):
         self.apps_popover: Gtk.Popover | None = None
         self.apps_search: Gtk.SearchEntry | None = None
         self.app_rows: dict[Gtk.ListBoxRow, Gio.AppInfo] = {}
+        self.app_search_index: dict[Gtk.ListBoxRow, str] = {}
         self.services = SystemServices()
         self._snapshot: dict[str, object | None] = {}
         self._refreshing = False
@@ -358,6 +360,7 @@ class MistShell(Gtk.Application):
             row.set_child(label)
             list_box.append(row)
             self.app_rows[row] = app
+            self.app_search_index[row] = application_search_text(app)
 
         if not found_apps:
             empty = Gtk.Label(label="No apps are installed.")
@@ -379,9 +382,9 @@ class MistShell(Gtk.Application):
         return GLib.SOURCE_REMOVE
 
     def _filter_apps(self, _entry: Gtk.SearchEntry) -> None:
-        query = self.apps_search.get_text().strip().casefold() if self.apps_search else ""
-        for row, app in self.app_rows.items():
-            row.set_visible(not query or query in app.get_display_name().casefold())
+        query = self.apps_search.get_text().strip() if self.apps_search else ""
+        for row, search_text in self.app_search_index.items():
+            row.set_visible(matches_application(search_text, query))
 
     def _launch_app(self, _list_box: Gtk.ListBox, row: Gtk.ListBoxRow) -> None:
         app = self.app_rows.get(row)

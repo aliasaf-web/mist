@@ -101,10 +101,13 @@ class SessionPackagingTests(unittest.TestCase):
     def test_keyboard_accessibility_has_visible_focus_and_app_search_focus(self):
         stylesheet = (ROOT / "src/mist_shell/style.css").read_text()
         shell = (ROOT / "src/mist_shell/main.py").read_text()
+        installer = (ROOT / "install.sh").read_text()
         self.assertIn("button:focus", stylesheet)
         self.assertIn("outline-color: #f4c95d", stylesheet)
         self.assertIn('popover.connect("notify::visible", self._apps_popover_visibility_changed)', shell)
         self.assertIn("self.apps_search.grab_focus()", shell)
+        self.assertIn("matches_application(search_text, query)", shell)
+        self.assertIn('"$REPO_ROOT/src/mist_shell/applications.py" /usr/lib/mist/mist_shell/applications.py', installer)
 
     def test_enterprise_wifi_includes_eap_tls_certificate_controls(self):
         shell = (ROOT / "src/mist_shell/main.py").read_text()
