@@ -94,10 +94,13 @@ class SessionPackagingTests(unittest.TestCase):
         self.assertIn("self._update_clock()", shell)
         self.assertIn("load_clock_24_hour", shell)
 
-    def test_keyboard_layout_control_is_wired_to_xkb_rules(self):
+    def test_keyboard_layout_and_options_controls_use_xkb_rules(self):
         shell = (ROOT / "src/mist_shell/main.py").read_text()
         self.assertIn('Gtk.Button(label="Keyboard layout")', shell)
+        self.assertIn('Gtk.Button(label="Keyboard options")', shell)
         self.assertIn("self.services.set_keyboard_layout(layout.code, layout.variant)", shell)
+        self.assertIn("available_options()", shell)
+        self.assertIn("self.services.set_keyboard_layout(layout, variant, options)", shell)
         self.assertIn('"$REPO_ROOT/src/mist_shell/keyboard.py" /usr/lib/mist/mist_shell/keyboard.py', (ROOT / "install.sh").read_text())
 
     def test_mako_config_enables_bounded_history_and_do_not_disturb_mode(self):

@@ -156,12 +156,14 @@ class SystemServices:
         )
 
     @staticmethod
-    def set_keyboard_layout(layout: str, variant: str = "") -> None:
+    def set_keyboard_layout(
+        layout: str, variant: str = "", options: list[str] | None = None
+    ) -> None:
         binary = shutil.which("labwc")
         if not binary:
             raise ServiceUnavailable("labwc is not installed")
         try:
-            save_layout(layout, variant=variant)
+            save_layout(layout, variant=variant, options=options)
         except (KeyboardLayoutError, ValueError) as exc:
             raise ServiceUnavailable(str(exc)) from exc
         try:
@@ -175,7 +177,8 @@ class SystemServices:
             )
         except (OSError, subprocess.SubprocessError) as exc:
             raise ServiceUnavailable(
-                "Layout saved, but labwc could not reload it. Log out and back in to apply the change."
+                "Keyboard settings were saved, but labwc could not reload them. "
+                "Log out and back in to apply the change."
             ) from exc
 
     def notifications_do_not_disturb(self) -> bool:

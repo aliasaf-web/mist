@@ -30,7 +30,15 @@ except (ImportError, ValueError, OSError) as exc:
     )
     raise SystemExit(1) from exc
 
-from mist_shell.keyboard import KeyboardLayout, KeyboardLayoutError, available_layout_choices, current_layout
+from mist_shell.keyboard import (
+    KeyboardLayout,
+    KeyboardLayoutError,
+    KeyboardOption,
+    available_layout_choices,
+    available_options,
+    current_layout,
+    current_options,
+)
 from mist_shell.network import EthernetInterface, NetworkError, NetworkManagerController, WifiNetwork
 from mist_shell.preferences import (
     PreferenceError,
@@ -82,6 +90,9 @@ class MistShell(Gtk.Application):
         self.keyboard_search: Gtk.SearchEntry | None = None
         self.keyboard_list: Gtk.ListBox | None = None
         self.keyboard_layout_rows: dict[Gtk.ListBoxRow, KeyboardLayout] = {}
+        self.keyboard_options_dialog: Gtk.Dialog | None = None
+        self.keyboard_options_search: Gtk.SearchEntry | None = None
+        self.keyboard_options_rows: dict[Gtk.ListBoxRow, tuple[KeyboardOption, Gtk.CheckButton]] = {}
         self.wifi_dialog: Gtk.Dialog | None = None
         self.saved_wifi_dialog: Gtk.Dialog | None = None
         self.saved_wifi_list: Gtk.ListBox | None = None
@@ -601,6 +612,11 @@ class MistShell(Gtk.Application):
         layout_button.add_css_class("small-button")
         layout_button.connect("clicked", self._open_keyboard_layout_dialog)
         row.append(layout_button)
+        options_button = Gtk.Button(label="Keyboard options")
+        options_button.set_tooltip_text("Choose layout switching, compose, and other XKB options")
+        options_button.add_css_class("small-button")
+        options_button.connect("clicked", self._open_keyboard_options_dialog)
+        row.append(options_button)
         parent.append(row)
 
     def _open_keyboard_layout_dialog(self, _button: Gtk.Button) -> None:
@@ -673,7 +689,12 @@ class MistShell(Gtk.Application):
     def _filter_keyboard_layouts(self, _entry: Gtk.SearchEntry) -> None:
         query = self.keyboard_search.get_text().strip().casefold() if self.keyboard_search else ""
         for row, layout in self.keyboard_layout_rows.items():
-            row.set_visible(not query or query in layout.code.casefold() or query in layout.name.casefold())
+            row.set_visible(
+                not query
+                or query in layout.code.casefold()
+                or query in layout.variant.casefold()
+                or query in layout.name.casefold()
+            )
 
     def _focus_keyboard_search(self) -> bool:
         if self.keyboard_dialog is not None and self.keyboard_search is not None:
@@ -700,6 +721,105 @@ class MistShell(Gtk.Application):
         self.keyboard_search = None
         self.keyboard_list = None
         self.keyboard_layout_rows = {}
+        return False
+
+    def _open_keyboard_options_dialog(self, _button: Gtk.Button) -> None:
+        if self.keyboard_options_dialog is not None:
+            self.keyboard_options_dialog.present()
+            return
+        try:
+            options = available_options()
+            selected_options = set(current_options())
+        except KeyboardLayoutError as exc:
+            if self.error_label is not None:
+                self.error_label.set_text(str(exc))
+            return
+
+        dialog = Gtk.Dialog(title="Keyboard options", transient_for=self.quick_panel, modal=True)
+        self._apply_window_accessibility(dialog)
+        dialog.set_default_size(460, 480)
+        content = dialog.get_content_area()
+        content.set_spacing(10)
+        content.set_margin_top(16)
+        content.set_margin_bottom(16)
+        content.set_margin_start(16)
+        content.set_margin_end(16)
+        note = Gtk.Label(
+            label="Select one or more options. Available choices depend on installed XKB data."
+        )
+        note.set_wrap(True)
+        note.set_xalign(0)
+        note.add_css_class("muted")
+        content.append(note)
+
+        search = Gtk.SearchEntry()
+        search.set_placeholder_text("Search keyboard options")
+        content.append(search)
+        option_list = Gtk.ListBox()
+        option_list.set_selection_mode(Gtk.SelectionMode.NONE)
+        self.keyboard_options_rows = {}
+        for option in options:
+            row = Gtk.ListBoxRow()
+            row.set_selectable(False)
+            toggle = Gtk.CheckButton(label=f"{option.name} ({option.code})")
+            toggle.set_active(option.code in selected_options)
+            row.set_child(toggle)
+            option_list.append(row)
+            self.keyboard_options_rows[row] = (option, toggle)
+        search.connect("search-changed", self._filter_keyboard_options)
+        self.keyboard_options_search = search
+        scroller = Gtk.ScrolledWindow()
+        scroller.set_vexpand(True)
+        scroller.set_child(option_list)
+        content.append(scroller)
+        dialog.add_button("Cancel", Gtk.ResponseType.CANCEL)
+        dialog.add_button("Apply", Gtk.ResponseType.ACCEPT)
+        dialog.connect("response", self._keyboard_options_response)
+        dialog.connect("close-request", self._keyboard_options_closed)
+        self.keyboard_options_dialog = dialog
+        dialog.present()
+        GLib.idle_add(self._focus_keyboard_options_search)
+
+    def _filter_keyboard_options(self, _entry: Gtk.SearchEntry) -> None:
+        query = (
+            self.keyboard_options_search.get_text().strip().casefold()
+            if self.keyboard_options_search
+            else ""
+        )
+        for row, (option, _toggle) in self.keyboard_options_rows.items():
+            row.set_visible(
+                not query or query in option.code.casefold() or query in option.name.casefold()
+            )
+
+    def _focus_keyboard_options_search(self) -> bool:
+        if self.keyboard_options_dialog is not None and self.keyboard_options_search is not None:
+            self.keyboard_options_search.grab_focus()
+        return GLib.SOURCE_REMOVE
+
+    def _keyboard_options_response(self, dialog: Gtk.Dialog, response: int) -> None:
+        options = [
+            option.code
+            for option, toggle in self.keyboard_options_rows.values()
+            if toggle.get_active()
+        ]
+        dialog.close()
+        if response != Gtk.ResponseType.ACCEPT:
+            return
+        try:
+            layout, variant = current_layout()
+        except KeyboardLayoutError as exc:
+            if self.error_label is not None:
+                self.error_label.set_text(str(exc))
+            return
+        self._run_action(
+            lambda: self.services.set_keyboard_layout(layout, variant, options),
+            success_message="Keyboard options saved.",
+        )
+
+    def _keyboard_options_closed(self, _dialog: Gtk.Dialog) -> bool:
+        self.keyboard_options_dialog = None
+        self.keyboard_options_search = None
+        self.keyboard_options_rows = {}
         return False
 
     def _open_utility(self, _button: Gtk.Button, utility: str) -> None:
