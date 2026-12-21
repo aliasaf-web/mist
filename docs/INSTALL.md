@@ -1,6 +1,6 @@
 # Install Mist on Debian
 
-This installer is for a **clean Debian 13 (trixie) system** with a normal user account. It installs the Mist shell, small system components, and a graphical greetd login. It does not install a browser, office suite, or other everyday apps.
+This installer is for a **clean Debian 13 (trixie) system** with a normal user account. It installs the Mist shell, small system components, and a graphical greetd login. It does not install a browser, office suite, or other everyday apps. The installer records the prior system default target, greetd state, and Mist-created config files for rollback.
 
 ## Install from this GitHub repository
 
@@ -21,6 +21,7 @@ The installer will:
 - Add a labwc config only if you do not already have one. It provides four workspaces (**Super+1–4** to switch, **Super+Shift+1–4** to move a window) and standard volume, mute, microphone-mute, and brightness keys.
 - Back up existing greetd and Mist-named PAM settings before installing Mist's greetd config and Wayland session PAM stack.
 - Enable greetd and set the computer to start a graphical session after reboot.
+- Install `mist-uninstall` and save rollback state in `/var/lib/mist/install-state`; the uninstaller restores previous greetd/PAM settings and the original default target, removes only unchanged Mist-created user config, and leaves Debian packages installed.
 
 Restart the computer to open the Mist login screen.
 
@@ -52,16 +53,24 @@ journalctl -b -u greetd.service
 
 Do not mark any hardware checklist item as working until you have tested it on each target computer.
 
-## Recovery
+## Recovery and uninstall
 
-Keep access to a text console. If the graphical login fails, press **Ctrl+Alt+F2**, sign in, and run:
+Keep access to a text console. If the graphical login fails, press **Ctrl+Alt+F2** and sign in. If the installation completed and `mist-uninstall` is available, run:
+
+```sh
+sudo mist-uninstall
+```
+
+This prompts for confirmation, disables Mist's greetd session, restores the prior system default target and backed-up greetd/PAM files, reverses group memberships Mist added, and removes Mist launchers. Use `sudo mist-uninstall --yes` only when invoking it non-interactively. It deliberately leaves Debian packages installed because dependencies may be shared. Modified Mist-created user configs are kept rather than deleted; modified system configs are copied to `.post-mist-uninstall.*` before the prior file is restored.
+
+If installation stopped before its state was marked complete, use manual recovery from the console:
 
 ```sh
 sudo systemctl disable --now greetd.service
 sudo systemctl set-default multi-user.target
 ```
 
-If you had greetd or Mist-named PAM files before installing Mist, restore the corresponding `/etc/greetd/*.pre-mist.*` or `/etc/pam.d/*.pre-mist.*` backup before rebooting. The installer leaves those backups in place. The installed PAM file is only used by Mist's greetd configuration.
+Restore the corresponding `/etc/greetd/*.pre-mist.*` or `/etc/pam.d/*.pre-mist.*` backups if they existed. The installer leaves those backups in place. Inspect `/var/lib/mist/install-state` before retrying an interrupted installation. After manually reviewing and recovering any partial changes, remove that marker to permit a fresh install; do not remove it before the machine's state is understood.
 
 ## Important limits
 

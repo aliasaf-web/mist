@@ -23,6 +23,7 @@ getent passwd "$TARGET_USER" >/dev/null || fail "User does not exist: $TARGET_US
 REPO_ROOT=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 PACKAGES_FILE="$REPO_ROOT/debian/mist-runtime-packages.txt"
 [ -r "$PACKAGES_FILE" ] || fail "Missing package list: $PACKAGES_FILE"
+[ -x "$REPO_ROOT/uninstall.sh" ] || fail "Missing uninstaller: $REPO_ROOT/uninstall.sh"
 
 # Do not silently replace another display manager.
 if [ -L /etc/systemd/system/display-manager.service ]; then
@@ -32,10 +33,71 @@ if [ -L /etc/systemd/system/display-manager.service ]; then
         *) fail "A different display manager is configured. Remove it or install Mist without changing login first." ;;
     esac
 fi
+[ ! -L /etc/greetd ] || fail "Refusing to write through a symlinked /etc/greetd directory."
+for path in /etc/greetd/config.toml /etc/greetd/mist-wayland.pam_env.conf /etc/pam.d/mist-wayland; do
+    [ ! -L "$path" ] || fail "Refusing to replace a symlinked system config: $path"
+done
 
 HOME_DIR=$(getent passwd "$TARGET_USER" | cut -d: -f6)
 TARGET_GROUP=$(id -gn "$TARGET_USER")
 [ -n "$HOME_DIR" ] && [ -d "$HOME_DIR" ] || fail "Could not find the home directory for $TARGET_USER"
+
+STATE_DIR=/var/lib/mist
+STATE_FILE=$STATE_DIR/install-state
+[ ! -L "$STATE_DIR" ] || fail "Refusing to use a symlinked install-state directory."
+[ ! -e "$STATE_FILE" ] && [ ! -L "$STATE_FILE" ] \
+    || fail "Mist already has installation state. Uninstall it before reinstalling."
+prior_default_target=$(systemctl get-default 2>/dev/null || printf 'multi-user.target')
+prior_greetd_enabled=$(systemctl is-enabled greetd.service 2>/dev/null || true)
+prior_display_manager_link=$(readlink /etc/systemd/system/display-manager.service 2>/dev/null || true)
+video_group_added=0
+if getent group video >/dev/null && ! id -nG "$TARGET_USER" | grep -qw video; then
+    video_group_added=1
+fi
+mako_dir_created=0
+[ -d "$HOME_DIR/.config/mako" ] || mako_dir_created=1
+mako_config_created=0
+[ -e "$HOME_DIR/.config/mako/config" ] || [ -L "$HOME_DIR/.config/mako/config" ] || mako_config_created=1
+labwc_rc_created=0
+if [ ! -L "$HOME_DIR/.config/labwc" ] && [ ! -e "$HOME_DIR/.config/labwc/rc.xml" ] && [ ! -L "$HOME_DIR/.config/labwc/rc.xml" ]; then
+    labwc_rc_created=1
+fi
+backup_suffix="$(date +%Y%m%d%H%M%S).$$"
+install -d -m 0700 "$STATE_DIR"
+write_install_state() {
+    state_temp=$(mktemp "$STATE_DIR/.install-state.XXXXXX")
+    chmod 0600 "$state_temp"
+    cat > "$state_temp" <<STATE
+status=$install_status
+target_user=$TARGET_USER
+home_dir=$HOME_DIR
+prior_default_target=$prior_default_target
+prior_greetd_enabled=$prior_greetd_enabled
+prior_display_manager_link=$prior_display_manager_link
+video_group_added=$video_group_added
+greetd_video_group_added=$greetd_video_group_added
+greetd_input_group_added=$greetd_input_group_added
+mako_dir_created=$mako_dir_created
+mako_config_created=$mako_config_created
+mako_config_checksum=$mako_config_checksum
+labwc_rc_created=$labwc_rc_created
+labwc_rc_checksum=$labwc_rc_checksum
+greetd_config_checksum=$greetd_config_checksum
+greetd_pam_env_checksum=$greetd_pam_env_checksum
+pam_service_checksum=$pam_service_checksum
+backup_suffix=$backup_suffix
+STATE
+    mv -f "$state_temp" "$STATE_FILE"
+}
+install_status=installing
+greetd_video_group_added=0
+greetd_input_group_added=0
+mako_config_checksum=
+labwc_rc_checksum=
+greetd_config_checksum=
+greetd_pam_env_checksum=
+pam_service_checksum=
+write_install_state
 
 printf '%s\n' "Installing Mist dependencies on Debian ${VERSION_ID:-13}..."
 apt-get update
@@ -84,6 +146,7 @@ install -m 0755 "$REPO_ROOT/bin/mist-shell" /usr/bin/mist-shell
 install -m 0755 "$REPO_ROOT/bin/mist-doctor" /usr/bin/mist-doctor
 install -m 0755 "$REPO_ROOT/bin/mist-brightness" /usr/bin/mist-brightness
 install -m 0755 "$REPO_ROOT/bin/mist-session" /usr/bin/mist-session
+install -m 0755 "$REPO_ROOT/uninstall.sh" /usr/bin/mist-uninstall
 install -D -m 0644 "$REPO_ROOT/packaging/wayland-sessions/mist.desktop" \
     /usr/share/wayland-sessions/mist.desktop
 
@@ -95,15 +158,16 @@ if [ ! -e "$HOME_DIR/.config/mako/config" ]; then
     install -o "$TARGET_USER" -g "$TARGET_GROUP" -m 0644 \
         "$REPO_ROOT/config/mako/config" "$HOME_DIR/.config/mako/config"
 fi
+if [ "$mako_config_created" -eq 1 ]; then
+    mako_config_checksum=$(sha256sum "$HOME_DIR/.config/mako/config" | cut -d ' ' -f1)
+fi
 
 # Debian's brightness-udev rules grant backlight access to the video group.
 # Apply this without removing any of the user's existing supplementary groups.
-if getent group video >/dev/null; then
-    if ! id -nG "$TARGET_USER" | tr ' ' '\n' | grep -qx video; then
-        usermod -a -G video "$TARGET_USER"
-        echo "Added $TARGET_USER to video; brightness access applies after the next login."
-    fi
-else
+if [ "$video_group_added" -eq 1 ]; then
+    usermod -a -G video "$TARGET_USER"
+    echo "Added $TARGET_USER to video; brightness access applies after the next login."
+elif ! getent group video >/dev/null; then
     echo "Warning: video group not found; backlight brightness may not be writable." >&2
 fi
 
@@ -118,6 +182,9 @@ if [ ! -L "$LABWC_CONFIG_DIR" ]; then
             "$REPO_ROOT/packaging/labwc/rc.xml" "$LABWC_CONFIG_DIR/rc.xml"
     fi
 fi
+if [ "$labwc_rc_created" -eq 1 ]; then
+    labwc_rc_checksum=$(sha256sum "$LABWC_CONFIG_DIR/rc.xml" | cut -d ' ' -f1)
+fi
 
 # Debian's greetd package creates the dedicated _greetd system account.
 # Use that account rather than making a second, package-unmanaged greeter.
@@ -125,16 +192,21 @@ GREETER_USER=_greetd
 getent passwd "$GREETER_USER" >/dev/null \
     || fail "The Debian greetd package did not create its _greetd account."
 for group in video input; do
-    if getent group "$group" >/dev/null; then
+    if getent group "$group" >/dev/null && ! id -nG "$GREETER_USER" | grep -qw "$group"; then
         usermod -a -G "$group" "$GREETER_USER"
+        if [ "$group" = video ]; then
+            greetd_video_group_added=1
+        else
+            greetd_input_group_added=1
+        fi
     fi
 done
+write_install_state
 
 # Preserve any previous greetd and Mist-named PAM settings before installing.
 if [ ! -d /etc/greetd ]; then
     install -d -m 0755 /etc/greetd
 fi
-backup_suffix="$(date +%Y%m%d%H%M%S).$$"
 for path in /etc/greetd/config.toml /etc/greetd/mist-wayland.pam_env.conf /etc/pam.d/mist-wayland; do
     if [ -e "$path" ]; then
         backup="$path.pre-mist.$backup_suffix"
@@ -146,10 +218,16 @@ install -m 0644 "$REPO_ROOT/packaging/pam/mist-wayland.pam_env.conf" \
     /etc/greetd/mist-wayland.pam_env.conf
 install -m 0644 "$REPO_ROOT/packaging/pam/mist-wayland" /etc/pam.d/mist-wayland
 install -m 0644 "$REPO_ROOT/packaging/greetd/config.toml.example" /etc/greetd/config.toml
+greetd_config_checksum=$(sha256sum /etc/greetd/config.toml | cut -d ' ' -f1)
+greetd_pam_env_checksum=$(sha256sum /etc/greetd/mist-wayland.pam_env.conf | cut -d ' ' -f1)
+pam_service_checksum=$(sha256sum /etc/pam.d/mist-wayland | cut -d ' ' -f1)
 
 systemctl set-default graphical.target
 systemctl enable greetd.service
+install_status=installed
+write_install_state
 
 printf '\nMist is installed. Restart the computer to open the Mist login screen.\n'
 printf 'If the graphical login does not work, use Ctrl+Alt+F2 to open a text console.\n'
-printf 'Restore the saved /etc/greetd/config.toml backup or disable greetd.service to recover.\n'
+printf 'After a completed install, run sudo mist-uninstall to restore saved system settings.\n'
+printf 'If installation failed partway, follow the manual recovery steps in docs/INSTALL.md.\n'

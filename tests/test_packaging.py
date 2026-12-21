@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import subprocess
 import tomllib
 import unittest
 import xml.etree.ElementTree as ET
@@ -54,11 +55,36 @@ class SessionPackagingTests(unittest.TestCase):
             (ROOT / "packaging/pam/mist-wayland.pam_env.conf").read_text(),
         )
 
-    def test_installer_is_executable(self):
+    def test_installer_and_uninstaller_are_executable_and_wired(self):
+        installer = (ROOT / "install.sh").read_text()
+        uninstaller = (ROOT / "uninstall.sh").read_text()
         self.assertTrue(os.access(ROOT / "install.sh", os.X_OK))
+        self.assertTrue(os.access(ROOT / "uninstall.sh", os.X_OK))
+        self.assertIn('"$REPO_ROOT/uninstall.sh" /usr/bin/mist-uninstall', installer)
+        self.assertIn("STATE_DIR=/var/lib/mist", installer)
+        self.assertIn("STATE_FILE=$STATE_DIR/install-state", installer)
+        self.assertIn("prior_default_target", installer)
+        self.assertIn("video_group_added", installer)
+        self.assertIn("STATE_DIR=/var/lib/mist", uninstaller)
+        self.assertIn("STATE_FILE=$STATE_DIR/install-state", uninstaller)
+        self.assertIn("systemctl set-default", uninstaller)
+        self.assertIn("Run interactively or pass --yes", uninstaller)
+        self.assertIn("Debian packages were left installed", uninstaller)
+        self.assertNotIn("apt-get remove", uninstaller)
 
     def test_compatibility_report_launcher_is_executable(self):
         self.assertTrue(os.access(ROOT / "bin/mist-doctor", os.X_OK))
+
+    def test_uninstaller_help_is_safe_and_informative(self):
+        result = subprocess.run(
+            ["sh", str(ROOT / "uninstall.sh"), "--help"],
+            check=False,
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual(result.returncode, 0)
+        self.assertIn("Usage: sudo mist-uninstall [--yes]", result.stdout)
+        self.assertIn("Debian packages remain installed", result.stdout)
 
     def test_brightness_hotkey_helper_is_executable_and_installed(self):
         self.assertTrue(os.access(ROOT / "bin/mist-brightness", os.X_OK))

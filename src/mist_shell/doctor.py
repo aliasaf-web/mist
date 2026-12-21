@@ -143,7 +143,9 @@ def collect_report(
         env.get("XDG_SESSION_TYPE", "not set"),
     ))
 
-    mist_launchers = ("mist-shell", "mist-session", "mist-brightness", "mist-doctor")
+    mist_launchers = (
+        "mist-shell", "mist-session", "mist-brightness", "mist-doctor", "mist-uninstall"
+    )
     missing_launchers = [command for command in mist_launchers if shutil.which(command) is None]
     findings.append(Finding(
         "software", "Mist launchers", "PASS" if not missing_launchers else "WARN",
