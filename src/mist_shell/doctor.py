@@ -143,13 +143,21 @@ def collect_report(
         env.get("XDG_SESSION_TYPE", "not set"),
     ))
 
-    required_commands = (
+    mist_launchers = ("mist-shell", "mist-session", "mist-brightness", "mist-doctor")
+    missing_launchers = [command for command in mist_launchers if shutil.which(command) is None]
+    findings.append(Finding(
+        "software", "Mist launchers", "PASS" if not missing_launchers else "WARN",
+        "All Mist launchers are available." if not missing_launchers else
+        "Missing installed Mist commands: " + ", ".join(missing_launchers) + ".",
+    ))
+
+    optional_commands = (
         "labwc", "greetd", "gtkgreet", "mako", "swayidle", "swaylock", "wpctl",
         "brightnessctl", "blueman-manager", "wdisplays", "pavucontrol", "orca",
     )
-    missing_commands = [command for command in required_commands if shutil.which(command) is None]
+    missing_commands = [command for command in optional_commands if shutil.which(command) is None]
     findings.append(Finding(
-        "software", "Mist helper commands", "PASS" if not missing_commands else "INFO",
+        "software", "Desktop helper commands", "PASS" if not missing_commands else "INFO",
         "All checked commands are available." if not missing_commands else
         "Not present in this environment: " + ", ".join(missing_commands) + ". Some are optional or hardware-dependent.",
     ))
