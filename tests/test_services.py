@@ -276,6 +276,22 @@ class SystemUtilityTests(unittest.TestCase):
             ):
                 self.services_module.SystemServices().audio_status()
 
+    def test_microphone_status_reads_default_source(self):
+        with patch.object(
+            self.services_module.SystemServices,
+            "_run_wpctl",
+            return_value="Volume: 0.35 [MUTED]",
+        ) as run:
+            status = self.services_module.SystemServices().microphone_status()
+        run.assert_called_once_with("get-volume", "@DEFAULT_AUDIO_SOURCE@")
+        self.assertEqual(status.percent, 35)
+        self.assertTrue(status.muted)
+
+    def test_microphone_mute_targets_default_source(self):
+        with patch.object(self.services_module.SystemServices, "_run_wpctl") as run:
+            self.services_module.SystemServices().toggle_microphone_mute()
+        run.assert_called_once_with("set-mute", "@DEFAULT_AUDIO_SOURCE@", "toggle")
+
     def test_battery_status_rejects_non_finite_percentages_cleanly(self):
         for percentage in (float("nan"), float("inf"), float("-inf")):
             with self.subTest(percentage=percentage):

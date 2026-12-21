@@ -569,6 +569,7 @@ class MistShell(Gtk.Application):
         self._append_control_row(content, "Battery", "battery", None)
         self._append_brightness_control(content)
         self._append_audio_row(content)
+        self._append_microphone_row(content)
         self._append_utility_buttons(content)
         self._append_accessibility_tools(content)
         self._append_input_tools(content)
@@ -1626,6 +1627,30 @@ class MistShell(Gtk.Application):
         row.append(mute_button)
         parent.append(row)
 
+    def _append_microphone_row(self, parent: Gtk.Box) -> None:
+        row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        row.add_css_class("status-row")
+
+        label = Gtk.Label(label="Microphone")
+        label.set_xalign(0)
+        label.set_hexpand(True)
+        label.add_css_class("status-name")
+        row.append(label)
+
+        state = Gtk.Label(label="Checking…")
+        state.set_xalign(1)
+        state.add_css_class("muted")
+        self.status_labels["microphone"] = state
+        row.append(state)
+
+        mute_button = Gtk.Button(label="Mute")
+        mute_button.set_tooltip_text("Mute or unmute the default microphone")
+        mute_button.add_css_class("small-button")
+        mute_button.connect("clicked", self._toggle_microphone_mute)
+        self.action_buttons["microphone"] = mute_button
+        row.append(mute_button)
+        parent.append(row)
+
     def _append_session_controls(self, parent: Gtk.Box) -> None:
         grid = Gtk.Grid()
         grid.set_column_spacing(8)
@@ -1692,6 +1717,9 @@ class MistShell(Gtk.Application):
     def _toggle_mute(self, _button: Gtk.Button) -> None:
         self._run_action(self.services.toggle_mute)
 
+    def _toggle_microphone_mute(self, _button: Gtk.Button) -> None:
+        self._run_action(self.services.toggle_microphone_mute)
+
     def _refresh_status(self) -> bool:
         if self._refreshing:
             return True
@@ -1707,6 +1735,7 @@ class MistShell(Gtk.Application):
             "battery": self.services.battery_status,
             "brightness": self.services.brightness_status,
             "audio": self.services.audio_status,
+            "microphone": self.services.microphone_status,
             "notifications": self.services.notifications_do_not_disturb,
         }
         if self.network_manager is not None:
@@ -1791,6 +1820,16 @@ class MistShell(Gtk.Application):
         else:
             self._set_status("audio", "Unavailable")
             self._set_button("audio", "Mute", False)
+
+        microphone = snapshot.get("microphone")
+        if isinstance(microphone, AudioStatus):
+            self._set_status(
+                "microphone", f"{'Muted · ' if microphone.muted else ''}{microphone.percent}%"
+            )
+            self._set_button("microphone", "Unmute" if microphone.muted else "Mute", True)
+        else:
+            self._set_status("microphone", "Unavailable")
+            self._set_button("microphone", "Mute", False)
 
         if self.error_label is not None and self.error_label.get_text().startswith("Could not"):
             self.error_label.set_text("")

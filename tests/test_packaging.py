@@ -212,6 +212,15 @@ class SessionPackagingTests(unittest.TestCase):
         packages = (ROOT / "debian/mist-runtime-packages.txt").read_text()
         self.assertIn("\nfoot\n", packages)
 
+    def test_microphone_mute_is_visible_and_reads_real_default_source(self):
+        shell = (ROOT / "src/mist_shell/main.py").read_text()
+        services = (ROOT / "src/mist_shell/services.py").read_text()
+        self.assertIn('Gtk.Label(label="Microphone")', shell)
+        self.assertIn("self.services.microphone_status", shell)
+        self.assertIn("self.services.toggle_microphone_mute", shell)
+        self.assertIn('"@DEFAULT_AUDIO_SOURCE@"', services)
+        self.assertIn("set-mute", services)
+
     def test_mako_config_enables_bounded_history_and_do_not_disturb_mode(self):
         config = (ROOT / "config/mako/config").read_text()
         self.assertIn("max-history=100", config)

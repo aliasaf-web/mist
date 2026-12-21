@@ -347,13 +347,19 @@ class SystemServices:
         return result.stdout.strip()
 
     def audio_status(self) -> AudioStatus:
-        output = self._run_wpctl("get-volume", "@DEFAULT_AUDIO_SINK@")
+        return self._audio_status_for("@DEFAULT_AUDIO_SINK@", "Default audio output")
+
+    def microphone_status(self) -> AudioStatus:
+        return self._audio_status_for("@DEFAULT_AUDIO_SOURCE@", "Default microphone input")
+
+    def _audio_status_for(self, target: str, description: str) -> AudioStatus:
+        output = self._run_wpctl("get-volume", target)
         match = re.search(r"Volume:\s*([0-9]+(?:\.[0-9]+)?)", output)
         if not match:
-            raise ServiceUnavailable("Default audio output is not available")
+            raise ServiceUnavailable(f"{description} is not available")
         volume = float(match.group(1))
         if not math.isfinite(volume):
-            raise ServiceUnavailable("Default audio output returned an invalid volume")
+            raise ServiceUnavailable(f"{description} returned an invalid volume")
         percent = round(max(0.0, min(1.5, volume)) * 100)
         return AudioStatus(percent=percent, muted="[MUTED]" in output)
 
@@ -365,6 +371,9 @@ class SystemServices:
 
     def toggle_mute(self) -> None:
         self._run_wpctl("set-mute", "@DEFAULT_AUDIO_SINK@", "toggle")
+
+    def toggle_microphone_mute(self) -> None:
+        self._run_wpctl("set-mute", "@DEFAULT_AUDIO_SOURCE@", "toggle")
 
     @staticmethod
     def session_action(action: str) -> None:
