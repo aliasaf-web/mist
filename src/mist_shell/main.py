@@ -449,6 +449,7 @@ class MistShell(Gtk.Application):
         self._append_brightness_control(content)
         self._append_audio_row(content)
         self._append_utility_buttons(content)
+        self._append_accessibility_tools(content)
         self._append_input_tools(content)
         self._append_session_controls(content)
 
@@ -568,6 +569,20 @@ class MistShell(Gtk.Application):
             button.add_css_class("small-button")
             button.connect("clicked", self._open_utility, utility)
             row.append(button)
+        parent.append(row)
+
+    def _append_accessibility_tools(self, parent: Gtk.Box) -> None:
+        row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        label = Gtk.Label(label="Accessibility")
+        label.set_xalign(0)
+        label.set_hexpand(True)
+        label.add_css_class("status-name")
+        row.append(label)
+        screen_reader = Gtk.Button(label="Start screen reader")
+        screen_reader.set_tooltip_text("Launch Orca (Super+Alt+S)")
+        screen_reader.add_css_class("small-button")
+        screen_reader.connect("clicked", self._open_utility, "screen-reader")
+        row.append(screen_reader)
         parent.append(row)
 
     def _append_input_tools(self, parent: Gtk.Box) -> None:

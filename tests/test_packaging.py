@@ -39,6 +39,7 @@ class SessionPackagingTests(unittest.TestCase):
         self.assertIn("wpctl set-volume", commands["XF86AudioRaiseVolume"])
         self.assertIn("wpctl set-mute", commands["XF86AudioMicMute"])
         self.assertEqual(commands["XF86MonBrightnessDown"], "mist-brightness down")
+        self.assertEqual(commands["W-A-s"], "orca --replace")
 
     def test_pam_sets_wayland_type_before_greetd_session_modules(self):
         pam_stack = (ROOT / "packaging/pam/mist-wayland").read_text().splitlines()
@@ -71,6 +72,13 @@ class SessionPackagingTests(unittest.TestCase):
         self.assertIn('popover.connect("notify::visible", self._apps_popover_visibility_changed)', shell)
         self.assertIn("self.apps_search.grab_focus()", shell)
 
+    def test_screen_reader_launcher_is_on_demand(self):
+        shell = (ROOT / "src/mist_shell/main.py").read_text()
+        services = (ROOT / "src/mist_shell/services.py").read_text()
+        self.assertIn('Gtk.Button(label="Start screen reader")', shell)
+        self.assertIn('"screen-reader": ("orca", "Screen reader")', services)
+        self.assertIn("orca --replace", (ROOT / "packaging/labwc/rc.xml").read_text())
+
     def test_high_contrast_control_styles_shell_and_dialogs(self):
         shell = (ROOT / "src/mist_shell/main.py").read_text()
         stylesheet = (ROOT / "src/mist_shell/style.css").read_text()
@@ -99,7 +107,7 @@ class SessionPackagingTests(unittest.TestCase):
     def test_runtime_dependencies_include_small_device_settings_tools(self):
         packages = (ROOT / "debian/mist-runtime-packages.txt").read_text().splitlines()
         packages = {line.strip() for line in packages if line.strip() and not line.lstrip().startswith("#")}
-        self.assertTrue({"blueman", "wdisplays", "pavucontrol", "brightnessctl", "brightness-udev", "xkb-data"} <= packages)
+        self.assertTrue({"blueman", "wdisplays", "pavucontrol", "brightnessctl", "brightness-udev", "xkb-data", "orca"} <= packages)
 
     def test_installer_copies_network_module_and_uses_debian_greeter_account(self):
         installer = (ROOT / "install.sh").read_text()

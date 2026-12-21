@@ -51,6 +51,7 @@ class SystemUtilityTests(unittest.TestCase):
             "bluetooth": ("blueman-manager", "/usr/bin/blueman-manager"),
             "display": ("wdisplays", "/usr/bin/wdisplays"),
             "audio": ("pavucontrol", "/usr/bin/pavucontrol"),
+            "screen-reader": ("orca", "/usr/bin/orca"),
         }
         for utility, (command, binary) in launchers.items():
             with self.subTest(utility=utility):
@@ -70,6 +71,13 @@ class SystemUtilityTests(unittest.TestCase):
                 self.services_module.ServiceUnavailable, "Bluetooth device manager is not installed"
             ):
                 self.services_module.SystemServices.open_utility("bluetooth")
+
+    def test_missing_screen_reader_reports_clear_error(self):
+        with patch.object(self.services_module.shutil, "which", return_value=None):
+            with self.assertRaisesRegex(
+                self.services_module.ServiceUnavailable, "Screen reader is not installed"
+            ):
+                self.services_module.SystemServices.open_utility("screen-reader")
 
     def test_unknown_utility_is_rejected(self):
         with self.assertRaisesRegex(ValueError, "Unknown settings utility"):
