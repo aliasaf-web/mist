@@ -71,6 +71,12 @@ class SessionPackagingTests(unittest.TestCase):
         self.assertIn('popover.connect("notify::visible", self._apps_popover_visibility_changed)', shell)
         self.assertIn("self.apps_search.grab_focus()", shell)
 
+    def test_clock_format_control_is_persisted_and_applied(self):
+        shell = (ROOT / "src/mist_shell/main.py").read_text()
+        self.assertIn('Gtk.CheckButton(label="24-hour clock")', shell)
+        self.assertIn("self._update_clock()", shell)
+        self.assertIn("load_clock_24_hour", shell)
+
     def test_keyboard_layout_control_is_wired_to_xkb_rules(self):
         shell = (ROOT / "src/mist_shell/main.py").read_text()
         self.assertIn('Gtk.Button(label="Keyboard layout")', shell)

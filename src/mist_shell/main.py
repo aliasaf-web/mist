@@ -32,7 +32,13 @@ except (ImportError, ValueError, OSError) as exc:
 
 from mist_shell.keyboard import KeyboardLayout, KeyboardLayoutError, available_layouts, current_layout
 from mist_shell.network import EthernetInterface, NetworkError, NetworkManagerController, WifiNetwork
-from mist_shell.preferences import PreferenceError, load_large_text, save_large_text
+from mist_shell.preferences import (
+    PreferenceError,
+    load_clock_24_hour,
+    load_large_text,
+    save_clock_24_hour,
+    save_large_text,
+)
 from mist_shell.power import LowBatteryAlert
 from mist_shell.services import (
     AudioStatus,
@@ -57,8 +63,12 @@ class MistShell(Gtk.Application):
         self.brightness_handler_id: int | None = None
         self.brightness_timer_id = 0
         self.large_text_enabled = load_large_text()
+        self.clock_24_hour = load_clock_24_hour()
         self.low_battery_alert = LowBatteryAlert()
         self.large_text_toggle: Gtk.CheckButton | None = None
+        self.large_text_handler_id: int | None = None
+        self.clock_24_hour_toggle: Gtk.CheckButton | None = None
+        self.clock_24_hour_handler_id: int | None = None
         self.dnd_toggle: Gtk.CheckButton | None = None
         self.dnd_handler_id: int | None = None
         self.notification_history_dialog: Gtk.Dialog | None = None
@@ -112,13 +122,36 @@ class MistShell(Gtk.Application):
             )
 
     def _large_text_toggled(self, toggle: Gtk.CheckButton) -> None:
-        self.large_text_enabled = toggle.get_active()
-        self._apply_large_text()
+        enabled = toggle.get_active()
         try:
-            save_large_text(self.large_text_enabled)
+            save_large_text(enabled)
         except PreferenceError as exc:
+            self._restore_toggle(toggle, self.large_text_handler_id, self.large_text_enabled)
             if self.error_label is not None:
                 self.error_label.set_text(str(exc))
+            return
+        self.large_text_enabled = enabled
+        self._apply_large_text()
+
+    def _clock_24_hour_toggled(self, toggle: Gtk.CheckButton) -> None:
+        enabled = toggle.get_active()
+        try:
+            save_clock_24_hour(enabled)
+        except PreferenceError as exc:
+            self._restore_toggle(toggle, self.clock_24_hour_handler_id, self.clock_24_hour)
+            if self.error_label is not None:
+                self.error_label.set_text(str(exc))
+            return
+        self.clock_24_hour = enabled
+        self._update_clock()
+
+    @staticmethod
+    def _restore_toggle(toggle: Gtk.CheckButton, handler_id: int | None, previous_value: bool) -> None:
+        if handler_id is not None:
+            toggle.handler_block(handler_id)
+        toggle.set_active(previous_value)
+        if handler_id is not None:
+            toggle.handler_unblock(handler_id)
 
     def _apply_large_text(self) -> None:
         for window in (self.panel, self.quick_panel):
@@ -351,8 +384,16 @@ class MistShell(Gtk.Application):
         self.large_text_toggle = Gtk.CheckButton(label="Larger text")
         self.large_text_toggle.set_tooltip_text("Increase text size across Mist")
         self.large_text_toggle.set_active(self.large_text_enabled)
-        self.large_text_toggle.connect("toggled", self._large_text_toggled)
+        self.large_text_handler_id = self.large_text_toggle.connect("toggled", self._large_text_toggled)
         content.append(self.large_text_toggle)
+
+        self.clock_24_hour_toggle = Gtk.CheckButton(label="24-hour clock")
+        self.clock_24_hour_toggle.set_tooltip_text("Show the panel clock in 24-hour format")
+        self.clock_24_hour_toggle.set_active(self.clock_24_hour)
+        self.clock_24_hour_handler_id = self.clock_24_hour_toggle.connect(
+            "toggled", self._clock_24_hour_toggled
+        )
+        content.append(self.clock_24_hour_toggle)
 
         self.dnd_toggle = Gtk.CheckButton(label="Do not disturb")
         self.dnd_toggle.set_tooltip_text("Hide incoming notifications until turned off")
@@ -1315,7 +1356,8 @@ class MistShell(Gtk.Application):
 
     def _update_clock(self) -> bool:
         if self.clock_label is not None:
-            self.clock_label.set_text(datetime.now().astimezone().strftime("%a  %d %b   %H:%M"))
+            clock_format = "%a  %d %b   %H:%M" if self.clock_24_hour else "%a  %d %b   %I:%M %p"
+            self.clock_label.set_text(datetime.now().astimezone().strftime(clock_format))
         return True
 
 

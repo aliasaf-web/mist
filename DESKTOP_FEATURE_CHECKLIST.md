@@ -41,7 +41,7 @@ These entries show code progress only. They do not replace the tested checkboxes
 
 | Feature | Code state | Tested on target PC/laptop |
 |---|---|---|
-| Wayland panel and clock | Implemented; graphical runtime test pending | Not tested |
+| Wayland panel and clock | Implemented with persistent 12/24-hour format selection; graphical runtime test pending | Not tested |
 | Search and launch installed apps | Implemented; graphical runtime test pending | Not tested |
 | Wi-Fi radio on/off | Implemented through NetworkManager D-Bus | Not tested |
 | Ethernet status | Quick panel lists wired interfaces and reports connected, connecting, unplugged, or not connected states via libnm | Not tested with live NetworkManager or hardware |
