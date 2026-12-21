@@ -342,8 +342,11 @@ class SystemServices:
         match = re.search(r"Volume:\s*([0-9]+(?:\.[0-9]+)?)", output)
         if not match:
             raise ServiceUnavailable("Default audio output is not available")
-        percent = round(float(match.group(1)) * 100)
-        return AudioStatus(percent=max(0, min(150, percent)), muted="[MUTED]" in output)
+        volume = float(match.group(1))
+        if not math.isfinite(volume):
+            raise ServiceUnavailable("Default audio output returned an invalid volume")
+        percent = round(max(0.0, min(1.5, volume)) * 100)
+        return AudioStatus(percent=percent, muted="[MUTED]" in output)
 
     def adjust_volume(self, amount: int) -> None:
         if amount not in (-5, 5):

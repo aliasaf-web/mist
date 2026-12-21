@@ -199,6 +199,27 @@ class SystemUtilityTests(unittest.TestCase):
                 self.services_module.SystemServices.open_updates_terminal()
         popen.assert_not_called()
 
+    def test_audio_status_clamps_volume_and_reports_malformed_overflow(self):
+        with patch.object(
+            self.services_module.SystemServices,
+            "_run_wpctl",
+            return_value="Volume: 9.0 [MUTED]",
+        ):
+            status = self.services_module.SystemServices().audio_status()
+        self.assertEqual(status.percent, 150)
+        self.assertTrue(status.muted)
+
+        malformed = "Volume: " + "9" * 1000
+        with patch.object(
+            self.services_module.SystemServices,
+            "_run_wpctl",
+            return_value=malformed,
+        ):
+            with self.assertRaisesRegex(
+                self.services_module.ServiceUnavailable, "invalid volume"
+            ):
+                self.services_module.SystemServices().audio_status()
+
     def test_battery_status_rejects_non_finite_percentages_cleanly(self):
         for percentage in (float("nan"), float("inf"), float("-inf")):
             with self.subTest(percentage=percentage):
