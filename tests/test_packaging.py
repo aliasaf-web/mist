@@ -107,6 +107,8 @@ class SessionPackagingTests(unittest.TestCase):
         self.assertIn('popover.connect("notify::visible", self._apps_popover_visibility_changed)', shell)
         self.assertIn("self.apps_search.grab_focus()", shell)
         self.assertIn("matches_application(search_text, query)", shell)
+        self.assertIn('Gtk.Label(label="No apps match your search.")', shell)
+        self.assertIn("self.apps_empty_label.set_visible(bool(query) and visible_count == 0)", shell)
         self.assertIn('"$REPO_ROOT/src/mist_shell/applications.py" /usr/lib/mist/mist_shell/applications.py', installer)
 
     def test_enterprise_wifi_includes_eap_tls_certificate_controls(self):

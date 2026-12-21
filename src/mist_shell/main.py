@@ -103,6 +103,7 @@ class MistShell(Gtk.Application):
         self.network_manager: NetworkManagerController | None = None
         self.apps_popover: Gtk.Popover | None = None
         self.apps_search: Gtk.SearchEntry | None = None
+        self.apps_empty_label: Gtk.Label | None = None
         self.app_rows: dict[Gtk.ListBoxRow, Gio.AppInfo] = {}
         self.app_search_index: dict[Gtk.ListBoxRow, str] = {}
         self.services = SystemServices()
@@ -366,6 +367,11 @@ class MistShell(Gtk.Application):
             empty = Gtk.Label(label="No apps are installed.")
             empty.add_css_class("muted")
             content.append(empty)
+        else:
+            self.apps_empty_label = Gtk.Label(label="No apps match your search.")
+            self.apps_empty_label.add_css_class("muted")
+            self.apps_empty_label.set_visible(False)
+            content.append(self.apps_empty_label)
 
         popover.set_child(content)
         button.set_popover(popover)
@@ -383,8 +389,13 @@ class MistShell(Gtk.Application):
 
     def _filter_apps(self, _entry: Gtk.SearchEntry) -> None:
         query = self.apps_search.get_text().strip() if self.apps_search else ""
+        visible_count = 0
         for row, search_text in self.app_search_index.items():
-            row.set_visible(matches_application(search_text, query))
+            visible = matches_application(search_text, query)
+            row.set_visible(visible)
+            visible_count += int(visible)
+        if self.apps_empty_label is not None:
+            self.apps_empty_label.set_visible(bool(query) and visible_count == 0)
 
     def _launch_app(self, _list_box: Gtk.ListBox, row: Gtk.ListBoxRow) -> None:
         app = self.app_rows.get(row)
