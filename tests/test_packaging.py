@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import subprocess
 import tomllib
 import unittest
 import xml.etree.ElementTree as ET
@@ -40,6 +41,7 @@ class SessionPackagingTests(unittest.TestCase):
         self.assertIn("wpctl set-mute", commands["XF86AudioMicMute"])
         self.assertEqual(commands["XF86MonBrightnessDown"], "mist-brightness down")
         self.assertEqual(commands["W-A-s"], "orca --replace")
+        self.assertEqual(commands["W-l"], "swaylock -f")
 
     def test_pam_sets_wayland_type_before_greetd_session_modules(self):
         pam_stack = (ROOT / "packaging/pam/mist-wayland").read_text().splitlines()
@@ -53,16 +55,48 @@ class SessionPackagingTests(unittest.TestCase):
             (ROOT / "packaging/pam/mist-wayland.pam_env.conf").read_text(),
         )
 
-    def test_installer_is_executable(self):
+    def test_installer_and_uninstaller_are_executable_and_wired(self):
+        installer = (ROOT / "install.sh").read_text()
+        uninstaller = (ROOT / "uninstall.sh").read_text()
         self.assertTrue(os.access(ROOT / "install.sh", os.X_OK))
+        self.assertTrue(os.access(ROOT / "uninstall.sh", os.X_OK))
+        self.assertIn('"$REPO_ROOT/uninstall.sh" /usr/bin/mist-uninstall', installer)
+        self.assertIn("STATE_DIR=/var/lib/mist", installer)
+        self.assertIn("STATE_FILE=$STATE_DIR/install-state", installer)
+        self.assertIn("prior_default_target", installer)
+        self.assertIn("video_group_added", installer)
+        self.assertIn("STATE_DIR=/var/lib/mist", uninstaller)
+        self.assertIn("STATE_FILE=$STATE_DIR/install-state", uninstaller)
+        self.assertIn("systemctl set-default", uninstaller)
+        self.assertIn("Run interactively or pass --yes", uninstaller)
+        self.assertIn("Debian packages were left installed", uninstaller)
+        self.assertNotIn("apt-get remove", uninstaller)
 
     def test_compatibility_report_launcher_is_executable(self):
         self.assertTrue(os.access(ROOT / "bin/mist-doctor", os.X_OK))
+
+    def test_uninstaller_help_is_safe_and_informative(self):
+        result = subprocess.run(
+            ["sh", str(ROOT / "uninstall.sh"), "--help"],
+            check=False,
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual(result.returncode, 0)
+        self.assertIn("Usage: sudo mist-uninstall [--yes]", result.stdout)
+        self.assertIn("Debian packages remain installed", result.stdout)
 
     def test_brightness_hotkey_helper_is_executable_and_installed(self):
         self.assertTrue(os.access(ROOT / "bin/mist-brightness", os.X_OK))
         installer = (ROOT / "install.sh").read_text()
         self.assertIn('"$REPO_ROOT/bin/mist-brightness" /usr/bin/mist-brightness', installer)
+
+    def test_keyboard_shortcuts_are_discoverable_in_quick_controls(self):
+        shell = (ROOT / "src/mist_shell/main.py").read_text()
+        self.assertIn('Gtk.Button(label="Keyboard shortcuts")', shell)
+        for shortcut in ("Super+1–4", "Super+Shift+1–4", "Super+L", "Super+Alt+S"):
+            self.assertIn(f'("{shortcut}"', shell)
+        self.assertIn("personal labwc configuration may use different bindings", shell)
 
     def test_keyboard_accessibility_has_visible_focus_and_app_search_focus(self):
         stylesheet = (ROOT / "src/mist_shell/style.css").read_text()
@@ -71,6 +105,15 @@ class SessionPackagingTests(unittest.TestCase):
         self.assertIn("outline-color: #f4c95d", stylesheet)
         self.assertIn('popover.connect("notify::visible", self._apps_popover_visibility_changed)', shell)
         self.assertIn("self.apps_search.grab_focus()", shell)
+
+    def test_enterprise_wifi_includes_eap_tls_certificate_controls(self):
+        shell = (ROOT / "src/mist_shell/main.py").read_text()
+        network = (ROOT / "src/mist_shell/network.py").read_text()
+        self.assertIn('"EAP-TLS (client certificate)"', shell)
+        self.assertIn('"Client certificate file path"', shell)
+        self.assertIn('"Private key file path"', shell)
+        self.assertIn('security_8021x.set_property("client-cert", client_certificate)', network)
+        self.assertIn('security_8021x.set_property("private-key", private_key)', network)
 
     def test_screen_reader_launcher_is_on_demand(self):
         shell = (ROOT / "src/mist_shell/main.py").read_text()
@@ -94,10 +137,13 @@ class SessionPackagingTests(unittest.TestCase):
         self.assertIn("self._update_clock()", shell)
         self.assertIn("load_clock_24_hour", shell)
 
-    def test_keyboard_layout_control_is_wired_to_xkb_rules(self):
+    def test_keyboard_layout_and_options_controls_use_xkb_rules(self):
         shell = (ROOT / "src/mist_shell/main.py").read_text()
         self.assertIn('Gtk.Button(label="Keyboard layout")', shell)
+        self.assertIn('Gtk.Button(label="Keyboard options")', shell)
         self.assertIn("self.services.set_keyboard_layout(layout.code, layout.variant)", shell)
+        self.assertIn("available_options()", shell)
+        self.assertIn("self.services.set_keyboard_layout(layout, variant, options)", shell)
         self.assertIn('"$REPO_ROOT/src/mist_shell/keyboard.py" /usr/lib/mist/mist_shell/keyboard.py', (ROOT / "install.sh").read_text())
 
     def test_mako_config_enables_bounded_history_and_do_not_disturb_mode(self):
