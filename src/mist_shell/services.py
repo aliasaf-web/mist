@@ -156,12 +156,12 @@ class SystemServices:
         )
 
     @staticmethod
-    def set_keyboard_layout(layout: str) -> None:
+    def set_keyboard_layout(layout: str, variant: str = "") -> None:
         binary = shutil.which("labwc")
         if not binary:
             raise ServiceUnavailable("labwc is not installed")
         try:
-            save_layout(layout)
+            save_layout(layout, variant=variant)
         except (KeyboardLayoutError, ValueError) as exc:
             raise ServiceUnavailable(str(exc)) from exc
         try:

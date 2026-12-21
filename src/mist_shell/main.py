@@ -30,7 +30,7 @@ except (ImportError, ValueError, OSError) as exc:
     )
     raise SystemExit(1) from exc
 
-from mist_shell.keyboard import KeyboardLayout, KeyboardLayoutError, available_layouts, current_layout
+from mist_shell.keyboard import KeyboardLayout, KeyboardLayoutError, available_layout_choices, current_layout
 from mist_shell.network import EthernetInterface, NetworkError, NetworkManagerController, WifiNetwork
 from mist_shell.preferences import (
     PreferenceError,
@@ -551,7 +551,7 @@ class MistShell(Gtk.Application):
             self.keyboard_dialog.present()
             return
         try:
-            layouts = available_layouts()
+            layouts = available_layout_choices()
             selected_layout = current_layout()
         except KeyboardLayoutError as exc:
             if self.error_label is not None:
@@ -566,7 +566,7 @@ class MistShell(Gtk.Application):
         content.set_margin_bottom(16)
         content.set_margin_start(16)
         content.set_margin_end(16)
-        note = Gtk.Label(label="Select a layout. Mist asks labwc to reload the keyboard configuration.")
+        note = Gtk.Label(label="Select a layout or variant. Mist asks labwc to reload the keyboard configuration.")
         note.set_wrap(True)
         note.set_xalign(0)
         note.add_css_class("muted")
@@ -583,7 +583,8 @@ class MistShell(Gtk.Application):
             row = Gtk.ListBoxRow()
             row.set_activatable(True)
             row.set_selectable(True)
-            label = Gtk.Label(label=f"{layout.name} ({layout.code})")
+            variant_suffix = f", {layout.variant}" if layout.variant else ""
+            label = Gtk.Label(label=f"{layout.name} ({layout.code}{variant_suffix})")
             label.set_xalign(0)
             label.set_margin_top(6)
             label.set_margin_bottom(6)
@@ -592,7 +593,7 @@ class MistShell(Gtk.Application):
             row.set_child(label)
             layout_list.append(row)
             self.keyboard_layout_rows[row] = layout
-            if layout.code == selected_layout:
+            if (layout.code, layout.variant) == selected_layout:
                 selected_row = row
         if selected_row is not None:
             layout_list.select_row(selected_row)
@@ -632,7 +633,7 @@ class MistShell(Gtk.Application):
                 self.error_label.set_text("Select a keyboard layout first.")
             return
         self._run_action(
-            lambda: self.services.set_keyboard_layout(layout.code),
+            lambda: self.services.set_keyboard_layout(layout.code, layout.variant),
             success_message=f"Keyboard layout set to {layout.name}.",
         )
 

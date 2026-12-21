@@ -1,4 +1,4 @@
-"""Safe per-user keyboard layout configuration for labwc."""
+"""Safe per-user keyboard layout and variant configuration for labwc."""
 
 from __future__ import annotations
 
@@ -17,36 +17,59 @@ class KeyboardLayoutError(RuntimeError):
 class KeyboardLayout:
     code: str
     name: str
+    variant: str = ""
 
 
 _LAYOUT_LINE = re.compile(r"^\s*([a-zA-Z0-9_+-]+)\s+(.+?)\s*$")
-_ASSIGNMENT = re.compile(r"^\s*XKB_DEFAULT_LAYOUT\s*=")
+_VARIANT_LINE = re.compile(r"^\s*([a-zA-Z0-9_+-]+)\s+([a-zA-Z0-9_+-]+):\s+(.+?)\s*$")
+_ASSIGNMENT = re.compile(r"^\s*(XKB_DEFAULT_LAYOUT|XKB_DEFAULT_VARIANT)\s*=")
+_RULES_FILE = Path("/usr/share/X11/xkb/rules/evdev.lst")
 
 
-def available_layouts(rules_file: Path = Path("/usr/share/X11/xkb/rules/evdev.lst")) -> list[KeyboardLayout]:
-    """Parse layout names from xkeyboard-config's installed rules list."""
+def available_layout_choices(rules_file: Path = _RULES_FILE) -> list[KeyboardLayout]:
+    """Parse installed base layouts and their supported variants."""
     layouts: list[KeyboardLayout] = []
-    in_layouts = False
+    variants: list[KeyboardLayout] = []
+    section = ""
     try:
-        for line in rules_file.read_text(encoding="utf-8").splitlines():
-            stripped = line.strip()
-            if stripped == "! layout":
-                in_layouts = True
-                continue
-            if stripped.startswith("!"):
-                if in_layouts:
-                    break
-                continue
-            if not in_layouts or not stripped:
-                continue
+        lines = rules_file.read_text(encoding="utf-8").splitlines()
+    except (OSError, UnicodeError) as exc:
+        raise KeyboardLayoutError(f"Could not read installed keyboard layouts: {exc}") from exc
+
+    for line in lines:
+        stripped = line.strip()
+        if stripped.startswith("!"):
+            section = stripped[1:].strip()
+            continue
+        if not stripped:
+            continue
+        if section == "layout":
             match = _LAYOUT_LINE.match(line)
             if match:
                 layouts.append(KeyboardLayout(match.group(1), match.group(2)))
-    except (OSError, UnicodeError) as exc:
-        raise KeyboardLayoutError(f"Could not read installed keyboard layouts: {exc}") from exc
+        elif section == "variant":
+            match = _VARIANT_LINE.match(line)
+            if match:
+                variant, layout, name = match.groups()
+                variants.append(KeyboardLayout(layout, name, variant))
+
     if not layouts:
         raise KeyboardLayoutError("No keyboard layouts were found in xkeyboard-config")
-    return layouts
+    return layouts + variants
+
+
+def available_layouts(rules_file: Path = _RULES_FILE) -> list[KeyboardLayout]:
+    """Return just the base layout choices from xkeyboard-config."""
+    return [choice for choice in available_layout_choices(rules_file) if not choice.variant]
+
+
+def available_variants(layout: str, rules_file: Path = _RULES_FILE) -> list[KeyboardLayout]:
+    """Return installed variants for one base layout."""
+    return [
+        choice
+        for choice in available_layout_choices(rules_file)
+        if choice.variant and choice.code == layout
+    ]
 
 
 def _config_home(config_home: Path | None = None) -> Path:
@@ -56,31 +79,39 @@ def _config_home(config_home: Path | None = None) -> Path:
     return Path(configured) if configured else Path.home() / ".config"
 
 
-def current_layout(config_home: Path | None = None) -> str:
-    """Return the last explicitly configured layout, defaulting to US."""
+def current_layout(config_home: Path | None = None) -> tuple[str, str]:
+    """Return the configured layout and variant, defaulting to US with no variant."""
     environment_file = _config_home(config_home) / "labwc" / "environment"
     try:
         lines = environment_file.read_text(encoding="utf-8").splitlines()
     except FileNotFoundError:
-        return "us"
+        return "us", ""
     except (OSError, UnicodeError) as exc:
         raise KeyboardLayoutError(f"Could not read labwc environment settings: {exc}") from exc
-    current = "us"
+
+    values = {"XKB_DEFAULT_LAYOUT": "us", "XKB_DEFAULT_VARIANT": ""}
     for line in lines:
-        if _ASSIGNMENT.match(line):
-            current = line.split("=", 1)[1].strip()
-    return current.split(",", 1)[0]
+        match = _ASSIGNMENT.match(line)
+        if match:
+            values[match.group(1)] = line.split("=", 1)[1].strip()
+    return (
+        values["XKB_DEFAULT_LAYOUT"].split(",", 1)[0],
+        values["XKB_DEFAULT_VARIANT"].split(",", 1)[0],
+    )
 
 
 def save_layout(
     layout: str,
     config_home: Path | None = None,
-    rules_file: Path = Path("/usr/share/X11/xkb/rules/evdev.lst"),
+    rules_file: Path = _RULES_FILE,
+    variant: str = "",
 ) -> None:
-    """Persist one known layout while preserving other labwc environment entries."""
-    layouts = available_layouts(rules_file)
-    if not isinstance(layout, str) or layout not in {item.code for item in layouts}:
+    """Persist one known layout/variant while preserving other labwc settings."""
+    choices = available_layout_choices(rules_file)
+    if not isinstance(layout, str) or not isinstance(variant, str):
         raise ValueError("Choose a keyboard layout from the installed list")
+    if not any(choice.code == layout and choice.variant == variant for choice in choices):
+        raise ValueError("Choose a keyboard layout and variant from the installed list")
 
     labwc_directory = _config_home(config_home) / "labwc"
     environment_file = labwc_directory / "environment"
@@ -93,20 +124,28 @@ def save_layout(
             original = environment_file.read_text(encoding="utf-8")
         except FileNotFoundError:
             original = ""
-        lines = original.splitlines()
-        matched = False
+        assignments = {
+            "XKB_DEFAULT_LAYOUT": layout,
+            "XKB_DEFAULT_VARIANT": variant,
+        }
+        seen: set[str] = set()
         updated: list[str] = []
-        for line in lines:
-            if _ASSIGNMENT.match(line):
-                if not matched:
-                    updated.append(f"XKB_DEFAULT_LAYOUT={layout}")
-                    matched = True
-            else:
+        for line in original.splitlines():
+            match = _ASSIGNMENT.match(line)
+            if not match:
                 updated.append(line)
-        if not matched:
-            if updated and updated[-1].strip():
-                updated.append("")
-            updated.append(f"XKB_DEFAULT_LAYOUT={layout}")
+                continue
+            name = match.group(1)
+            if name in seen:
+                continue
+            seen.add(name)
+            if assignments[name]:
+                updated.append(f"{name}={assignments[name]}")
+        for name, value in assignments.items():
+            if name not in seen and value:
+                if updated and updated[-1].strip():
+                    updated.append("")
+                updated.append(f"{name}={value}")
         content = "\n".join(updated) + "\n"
 
         descriptor, temporary_path = tempfile.mkstemp(prefix=".mist-environment-", dir=labwc_directory)

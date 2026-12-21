@@ -81,8 +81,8 @@ class SystemUtilityTests(unittest.TestCase):
             patch.object(self.services_module, "save_layout") as save,
             patch.object(self.services_module.subprocess, "run") as run,
         ):
-            self.services_module.SystemServices.set_keyboard_layout("gb")
-        save.assert_called_once_with("gb")
+            self.services_module.SystemServices.set_keyboard_layout("us", "dvorak")
+        save.assert_called_once_with("us", variant="dvorak")
         args, kwargs = run.call_args
         self.assertEqual(args[0], ["/usr/bin/labwc", "--reconfigure"])
         self.assertTrue(kwargs["check"])

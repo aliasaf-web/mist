@@ -10,7 +10,9 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 from mist_shell.keyboard import (
     KeyboardLayoutError,
+    available_layout_choices,
     available_layouts,
+    available_variants,
     current_layout,
     save_layout,
 )
@@ -25,7 +27,8 @@ RULES = """! model
   fr             French
 
 ! variant
-  dvorak         Dvorak
+  dvorak         us: English (US, Dvorak)
+  nodeadkeys     gb: English (UK, eliminate dead keys)
 """
 
 
@@ -39,14 +42,27 @@ class KeyboardLayoutTests(unittest.TestCase):
                 [("us", "English (US)"), ("gb", "English (UK)"), ("fr", "French")],
             )
 
+    def test_lists_layout_variants_with_their_base_layout_codes(self):
+        with tempfile.TemporaryDirectory() as directory:
+            rules = Path(directory) / "evdev.lst"
+            rules.write_text(RULES, encoding="utf-8")
+            variants = available_variants("us", rules)
+            self.assertEqual([(item.code, item.variant, item.name) for item in variants], [
+                ("us", "dvorak", "English (US, Dvorak)")
+            ])
+            choices = available_layout_choices(rules)
+            self.assertEqual(len(choices), len(available_layouts(rules)) + 2)
+
     def test_current_layout_defaults_to_us_and_reads_existing_value(self):
         with tempfile.TemporaryDirectory() as directory:
             config_home = Path(directory)
-            self.assertEqual(current_layout(config_home), "us")
+            self.assertEqual(current_layout(config_home), ("us", ""))
             environment = config_home / "labwc/environment"
             environment.parent.mkdir()
-            environment.write_text("XKB_DEFAULT_LAYOUT=gb,us\n", encoding="utf-8")
-            self.assertEqual(current_layout(config_home), "gb")
+            environment.write_text(
+                "XKB_DEFAULT_LAYOUT=gb,us\nXKB_DEFAULT_VARIANT=nodeadkeys,dvorak\n", encoding="utf-8"
+            )
+            self.assertEqual(current_layout(config_home), ("gb", "nodeadkeys"))
 
     def test_saves_selected_layout_preserving_other_environment_and_private_mode(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -66,7 +82,23 @@ class KeyboardLayoutTests(unittest.TestCase):
             self.assertIn("XKB_DEFAULT_LAYOUT=gb", text)
             self.assertEqual(text.count("XKB_DEFAULT_LAYOUT="), 1)
             self.assertEqual(environment.stat().st_mode & 0o777, 0o600)
-            self.assertEqual(current_layout(config_home), "gb")
+            self.assertEqual(current_layout(config_home), ("gb", ""))
+
+    def test_saves_and_clears_a_variant_explicitly(self):
+        with tempfile.TemporaryDirectory() as directory:
+            config_home = Path(directory)
+            rules = config_home / "evdev.lst"
+            rules.write_text(RULES, encoding="utf-8")
+            save_layout("us", config_home, rules, variant="dvorak")
+            environment = config_home / "labwc/environment"
+            self.assertIn("XKB_DEFAULT_LAYOUT=us", environment.read_text(encoding="utf-8"))
+            self.assertIn("XKB_DEFAULT_VARIANT=dvorak", environment.read_text(encoding="utf-8"))
+            self.assertEqual(current_layout(config_home), ("us", "dvorak"))
+            save_layout("gb", config_home, rules)
+            updated = environment.read_text(encoding="utf-8")
+            self.assertIn("XKB_DEFAULT_LAYOUT=gb", updated)
+            self.assertNotIn("XKB_DEFAULT_VARIANT=", updated)
+            self.assertEqual(current_layout(config_home), ("gb", ""))
 
     def test_rejects_unknown_or_injected_layout_value(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -76,6 +108,8 @@ class KeyboardLayoutTests(unittest.TestCase):
             for layout in ("xx", "gb\nSHELL=/bin/sh"):
                 with self.subTest(layout=layout), self.assertRaises(ValueError):
                     save_layout(layout, config_home, rules)
+            with self.assertRaises(ValueError):
+                save_layout("us", config_home, rules, variant="unknown")
 
     def test_refuses_to_replace_symlinked_environment_file(self):
         with tempfile.TemporaryDirectory() as directory:
