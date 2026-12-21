@@ -13,6 +13,30 @@ class _GLibError(Exception):
     pass
 
 
+class _FakeVariant:
+    def __init__(self, *arguments):
+        self.value = arguments[-1]
+
+    def unpack(self):
+        return self.value
+
+
+class _FakeReply:
+    def __init__(self, value):
+        self.value = value
+
+    def unpack(self):
+        return (self.value,)
+
+
+class _FakeObjectManager:
+    def __init__(self, objects):
+        self.objects = objects
+
+    def call_sync(self, *_args):
+        return _FakeReply(self.objects)
+
+
 class SystemUtilityTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -158,6 +182,38 @@ class SystemUtilityTests(unittest.TestCase):
                 self.services_module.ServiceUnavailable, "makoctl command is not installed"
             ):
                 self.services_module.SystemServices._run_makoctl("history")
+
+    def test_bluetooth_radio_state_aggregates_multiple_adapters(self):
+        objects = {
+            "/org/bluez/hci0": {"org.bluez.Adapter1": {"Powered": _FakeVariant(False)}},
+            "/org/bluez/hci1": {"org.bluez.Adapter1": {"Powered": _FakeVariant(True)}},
+            "/org/bluez/hci2": {"org.bluez.Adapter1": {}},
+        }
+        services = self.services_module.SystemServices()
+        with (
+            patch.object(self.services_module.GLib, "Variant", _FakeVariant, create=True),
+            patch.object(self.services_module.Gio, "DBusCallFlags", types.SimpleNamespace(NONE=0), create=True),
+            patch.object(services, "_proxy", return_value=_FakeObjectManager(objects)),
+        ):
+            self.assertTrue(services.bluetooth_enabled())
+        self.assertEqual(services._bluetooth_adapter_paths, ["/org/bluez/hci0", "/org/bluez/hci1"])
+
+    def test_bluetooth_toggle_applies_to_all_adapters(self):
+        objects = {
+            "/org/bluez/hci0": {"org.bluez.Adapter1": {"Powered": _FakeVariant(True)}},
+            "/org/bluez/hci1": {"org.bluez.Adapter1": {"Powered": _FakeVariant(False)}},
+        }
+        services = self.services_module.SystemServices()
+        with (
+            patch.object(self.services_module.GLib, "Variant", _FakeVariant, create=True),
+            patch.object(self.services_module.Gio, "DBusCallFlags", types.SimpleNamespace(NONE=0), create=True),
+            patch.object(services, "_proxy", return_value=_FakeObjectManager(objects)),
+            patch.object(services, "_set_property") as set_property,
+        ):
+            services.set_bluetooth_enabled(False)
+        paths = [call.args[1] for call in set_property.call_args_list]
+        self.assertEqual(paths, ["/org/bluez/hci0", "/org/bluez/hci1"])
+        self.assertTrue(all(call.args[-1].unpack() is False for call in set_property.call_args_list))
 
     def test_system_updates_open_an_explicit_interactive_terminal_flow(self):
         def find_command(command, path=None):

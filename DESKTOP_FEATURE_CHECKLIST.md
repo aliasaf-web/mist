@@ -47,7 +47,7 @@ These entries show code progress only. They do not replace the tested checkboxes
 | Wi-Fi radio on/off | Implemented through NetworkManager D-Bus | Not tested |
 | Ethernet status | Quick panel lists wired interfaces and reports connected, connecting, unplugged, or not connected states via libnm | Not tested with live NetworkManager or hardware |
 | Wi-Fi scan and connection | Basic libnm scan/list, visible open/WPA2/WPA3-personal and PEAP/TTLS/EAP-TLS enterprise activation, manual hidden-network joining, and listing/forgetting saved profiles; enterprise profiles require a CA certificate. Tests mock callbacks/profile construction; real libnm remains untested | Not tested; no GTK/libnm runtime or target device in this environment |
-| Bluetooth controls | Radio toggle uses BlueZ; Devices button opens Blueman for scan/pair/connect | Not tested; external manager and target hardware unverified |
+| Bluetooth controls | Radio toggle aggregates and updates all BlueZ adapters; Devices button opens Blueman for scan/pair/connect | Not tested; external manager and target hardware unverified |
 | Battery reading and low warning | Battery status from UPower with non-finite readings rejected safely; one urgent session notification at or below 15% while discharging, re-armed after charging or recovery above 20% | Policy unit-tested; notification delivery and real battery transitions not tested |
 | Brightness | Quick-panel slider uses brightnessctl with the `backlight` class; installer adds user to `video` for Debian's udev rules | Not tested; hardware permissions/control availability are unknown |
 | Sound controls | Volume/mute through `wpctl`; Sound button opens pavucontrol for device selection | Not tested; output/input devices unverified |

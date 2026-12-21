@@ -136,25 +136,34 @@ class SystemServices:
         except GLib.Error as exc:
             raise ServiceUnavailable(str(exc)) from exc
 
+        adapter_paths: list[str] = []
+        powered_states: list[bool] = []
         for object_path, interfaces in objects.items():
             adapter = interfaces.get("org.bluez.Adapter1")
-            if adapter is not None:
-                self._bluetooth_adapter_path = object_path
-                powered = adapter.get("Powered")
-                if powered is None:
-                    break
-                return bool(powered.unpack() if isinstance(powered, GLib.Variant) else powered)
-        raise ServiceUnavailable("No Bluetooth adapter is available")
+            if adapter is None:
+                continue
+            powered = adapter.get("Powered")
+            if powered is None:
+                continue
+            adapter_paths.append(object_path)
+            powered_states.append(
+                bool(powered.unpack() if isinstance(powered, GLib.Variant) else powered)
+            )
+        if not adapter_paths:
+            raise ServiceUnavailable("No Bluetooth adapter is available")
+        self._bluetooth_adapter_paths = adapter_paths
+        return any(powered_states)
 
     def set_bluetooth_enabled(self, enabled: bool) -> None:
-        self.bluetooth_enabled()  # Refresh and validate the adapter path.
-        self._set_property(
-            "org.bluez",
-            self._bluetooth_adapter_path,
-            "org.bluez.Adapter1",
-            "Powered",
-            GLib.Variant("b", enabled),
-        )
+        self.bluetooth_enabled()  # Refresh and validate every adapter path.
+        for adapter_path in self._bluetooth_adapter_paths:
+            self._set_property(
+                "org.bluez",
+                adapter_path,
+                "org.bluez.Adapter1",
+                "Powered",
+                GLib.Variant("b", enabled),
+            )
 
     @staticmethod
     def set_keyboard_layout(
@@ -411,5 +420,3 @@ class SystemServices:
         except (OSError, subprocess.SubprocessError) as exc:
             raise ServiceUnavailable(str(exc)) from exc
         return result.stdout.strip()
-
-    _bluetooth_adapter_path = "/org/bluez/hci0"
