@@ -84,6 +84,11 @@
   background: #1b292d;
 }
 
+.app-description {
+  color: #a9b8ba;
+  font-size: 0.9em;
+}
+
 .quick-card {
   color: #edf2f3;
   background: #11191d;
