@@ -86,7 +86,7 @@ class NetworkManagerController:
         if not devices:
             raise NetworkError("No Wi-Fi adapter is available")
 
-        strongest: dict[str, WifiNetwork] = {}
+        strongest: dict[tuple[str, str], WifiNetwork] = {}
         for device in devices:
             active_ap = device.get_active_access_point()
             active_path = active_ap.get_path() if active_ap is not None else None
@@ -131,14 +131,24 @@ class NetworkManagerController:
                     device_path=device.get_path(),
                     security_type=security_type,
                 )
-                previous = strongest.get(ssid)
+                security_key = network.security_type if network.secure else "open"
+                network_key = (ssid, security_key)
+                previous = strongest.get(network_key)
                 score = (network.active, network.supported, network.signal)
                 previous_score = (
                     (previous.active, previous.supported, previous.signal) if previous is not None else None
                 )
                 if previous_score is None or score > previous_score:
-                    strongest[ssid] = network
-        return sorted(strongest.values(), key=lambda item: (not item.active, -item.signal, item.ssid.casefold()))
+                    strongest[network_key] = network
+        return sorted(
+            strongest.values(),
+            key=lambda item: (
+                not item.active,
+                -item.signal,
+                item.ssid.casefold(),
+                item.security_type,
+            ),
+        )
 
     def _find_saved_profile(self, network: WifiNetwork):
         wanted_ssid = network.ssid.encode("utf-8")

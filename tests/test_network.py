@@ -482,13 +482,31 @@ class NetworkListTests(unittest.TestCase):
         device = _Device([weak, strong_unsupported, supported, active], active=active)
 
         networks = self.controller_for([device]).list_networks()
-        by_ssid = {network.ssid: network for network in networks}
+        personal = [network for network in networks if network.ssid == " Cafe " and network.secure]
+        open_network = next(
+            network for network in networks if network.ssid == " Cafe " and not network.secure
+        )
 
-        self.assertIn(" Cafe ", by_ssid)
-        self.assertEqual(by_ssid[" Cafe "].signal, 55)
-        self.assertTrue(by_ssid[" Cafe "].supported)
-        self.assertTrue(by_ssid["Active"].active)
+        self.assertEqual(len(personal), 2)
+        supported = next(network for network in personal if network.supported)
+        self.assertEqual(supported.signal, 55)
+        self.assertEqual(supported.security_type, "wpa-psk")
+        self.assertEqual(open_network.signal, 20)
+        self.assertTrue(next(network for network in networks if network.ssid == "Active").active)
         self.assertEqual(networks[0].ssid, "Active")
+
+    def test_same_ssid_advertising_personal_and_enterprise_is_not_collapsed(self):
+        personal_ap = _AccessPoint(b"Campus", 65, rsn=0x100, path="/personal")
+        enterprise_ap = _AccessPoint(b"Campus", 90, rsn=0x400, path="/enterprise")
+        device = _Device([personal_ap, enterprise_ap], path="/wifi-device")
+
+        networks = self.controller_for([device]).list_networks()
+        campus_networks = [network for network in networks if network.ssid == "Campus"]
+
+        self.assertEqual(
+            {(network.security_type, network.signal) for network in campus_networks},
+            {("wpa-psk", 65), ("wpa-eap", 90)},
+        )
 
     def test_scan_uses_async_libnm_signature_and_returns_cached_networks(self):
         access_point = _AccessPoint(b"Scan result", 62, path="/scan-result")

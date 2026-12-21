@@ -1300,10 +1300,15 @@ class MistShell(Gtk.Application):
             row.set_selectable(False)
             row.add_css_class("app-row")
             line = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+            security_labels = {
+                "wpa-psk": "WPA/WPA2 personal",
+                "sae": "WPA3 personal",
+                "wpa-eap": "Enterprise Wi-Fi",
+            }
             security = (
                 "Unsupported security"
                 if not network.supported
-                else "Secured"
+                else security_labels.get(network.security_type, "Secured")
                 if network.secure
                 else "Open"
             )
