@@ -30,8 +30,17 @@ except (ImportError, ValueError, OSError) as exc:
     )
     raise SystemExit(1) from exc
 
+from mist_shell.keyboard import KeyboardLayout, KeyboardLayoutError, available_layout_choices, current_layout
 from mist_shell.network import EthernetInterface, NetworkError, NetworkManagerController, WifiNetwork
-from mist_shell.preferences import PreferenceError, load_large_text, save_large_text
+from mist_shell.preferences import (
+    PreferenceError,
+    load_clock_24_hour,
+    load_high_contrast,
+    load_large_text,
+    save_clock_24_hour,
+    save_high_contrast,
+    save_large_text,
+)
 from mist_shell.power import LowBatteryAlert
 from mist_shell.services import (
     AudioStatus,
@@ -56,12 +65,23 @@ class MistShell(Gtk.Application):
         self.brightness_handler_id: int | None = None
         self.brightness_timer_id = 0
         self.large_text_enabled = load_large_text()
+        self.clock_24_hour = load_clock_24_hour()
+        self.high_contrast_enabled = load_high_contrast()
         self.low_battery_alert = LowBatteryAlert()
         self.large_text_toggle: Gtk.CheckButton | None = None
+        self.large_text_handler_id: int | None = None
+        self.clock_24_hour_toggle: Gtk.CheckButton | None = None
+        self.clock_24_hour_handler_id: int | None = None
+        self.high_contrast_toggle: Gtk.CheckButton | None = None
+        self.high_contrast_handler_id: int | None = None
         self.dnd_toggle: Gtk.CheckButton | None = None
         self.dnd_handler_id: int | None = None
         self.notification_history_dialog: Gtk.Dialog | None = None
         self.notification_history_view: Gtk.TextView | None = None
+        self.keyboard_dialog: Gtk.Dialog | None = None
+        self.keyboard_search: Gtk.SearchEntry | None = None
+        self.keyboard_list: Gtk.ListBox | None = None
+        self.keyboard_layout_rows: dict[Gtk.ListBoxRow, KeyboardLayout] = {}
         self.wifi_dialog: Gtk.Dialog | None = None
         self.saved_wifi_dialog: Gtk.Dialog | None = None
         self.saved_wifi_list: Gtk.ListBox | None = None
@@ -90,6 +110,7 @@ class MistShell(Gtk.Application):
         self._build_quick_panel()
         self._build_panel()
         self._apply_large_text()
+        self._apply_high_contrast()
         self._update_clock()
         GLib.timeout_add_seconds(20, self._update_clock)
         GLib.timeout_add_seconds(5, self._refresh_status)
@@ -107,13 +128,36 @@ class MistShell(Gtk.Application):
             )
 
     def _large_text_toggled(self, toggle: Gtk.CheckButton) -> None:
-        self.large_text_enabled = toggle.get_active()
-        self._apply_large_text()
+        enabled = toggle.get_active()
         try:
-            save_large_text(self.large_text_enabled)
+            save_large_text(enabled)
         except PreferenceError as exc:
+            self._restore_toggle(toggle, self.large_text_handler_id, self.large_text_enabled)
             if self.error_label is not None:
                 self.error_label.set_text(str(exc))
+            return
+        self.large_text_enabled = enabled
+        self._apply_large_text()
+
+    def _clock_24_hour_toggled(self, toggle: Gtk.CheckButton) -> None:
+        enabled = toggle.get_active()
+        try:
+            save_clock_24_hour(enabled)
+        except PreferenceError as exc:
+            self._restore_toggle(toggle, self.clock_24_hour_handler_id, self.clock_24_hour)
+            if self.error_label is not None:
+                self.error_label.set_text(str(exc))
+            return
+        self.clock_24_hour = enabled
+        self._update_clock()
+
+    @staticmethod
+    def _restore_toggle(toggle: Gtk.CheckButton, handler_id: int | None, previous_value: bool) -> None:
+        if handler_id is not None:
+            toggle.handler_block(handler_id)
+        toggle.set_active(previous_value)
+        if handler_id is not None:
+            toggle.handler_unblock(handler_id)
 
     def _apply_large_text(self) -> None:
         for window in (self.panel, self.quick_panel):
@@ -126,6 +170,33 @@ class MistShell(Gtk.Application):
         if self.panel is not None:
             self.panel.set_default_size(900, 72 if self.large_text_enabled else 54)
 
+    def _high_contrast_toggled(self, toggle: Gtk.CheckButton) -> None:
+        enabled = toggle.get_active()
+        try:
+            save_high_contrast(enabled)
+        except PreferenceError as exc:
+            self._restore_toggle(toggle, self.high_contrast_handler_id, self.high_contrast_enabled)
+            if self.error_label is not None:
+                self.error_label.set_text(str(exc))
+            return
+        self.high_contrast_enabled = enabled
+        self._apply_high_contrast()
+
+    def _apply_window_accessibility(self, window: Gtk.Window) -> None:
+        for class_name, enabled in (
+            ("large-text", self.large_text_enabled),
+            ("high-contrast", self.high_contrast_enabled),
+        ):
+            if enabled:
+                window.add_css_class(class_name)
+            else:
+                window.remove_css_class(class_name)
+
+    def _apply_high_contrast(self) -> None:
+        for window in (self.panel, self.quick_panel):
+            if window is not None:
+                self._apply_window_accessibility(window)
+
     def _dnd_toggled(self, toggle: Gtk.CheckButton) -> None:
         enabled = toggle.get_active()
         self._run_action(lambda: self.services.set_notifications_do_not_disturb(enabled))
@@ -135,6 +206,7 @@ class MistShell(Gtk.Application):
             self.notification_history_dialog.present()
             return
         dialog = Gtk.Dialog(title="Notification history", transient_for=self.quick_panel, modal=True)
+        self._apply_window_accessibility(dialog)
         dialog.set_default_size(520, 420)
         content = dialog.get_content_area()
         content.set_margin_top(14)
@@ -346,8 +418,24 @@ class MistShell(Gtk.Application):
         self.large_text_toggle = Gtk.CheckButton(label="Larger text")
         self.large_text_toggle.set_tooltip_text("Increase text size across Mist")
         self.large_text_toggle.set_active(self.large_text_enabled)
-        self.large_text_toggle.connect("toggled", self._large_text_toggled)
+        self.large_text_handler_id = self.large_text_toggle.connect("toggled", self._large_text_toggled)
         content.append(self.large_text_toggle)
+
+        self.clock_24_hour_toggle = Gtk.CheckButton(label="24-hour clock")
+        self.clock_24_hour_toggle.set_tooltip_text("Show the panel clock in 24-hour format")
+        self.clock_24_hour_toggle.set_active(self.clock_24_hour)
+        self.clock_24_hour_handler_id = self.clock_24_hour_toggle.connect(
+            "toggled", self._clock_24_hour_toggled
+        )
+        content.append(self.clock_24_hour_toggle)
+
+        self.high_contrast_toggle = Gtk.CheckButton(label="High contrast")
+        self.high_contrast_toggle.set_tooltip_text("Use stronger contrast for Mist's shell controls")
+        self.high_contrast_toggle.set_active(self.high_contrast_enabled)
+        self.high_contrast_handler_id = self.high_contrast_toggle.connect(
+            "toggled", self._high_contrast_toggled
+        )
+        content.append(self.high_contrast_toggle)
 
         self.dnd_toggle = Gtk.CheckButton(label="Do not disturb")
         self.dnd_toggle.set_tooltip_text("Hide incoming notifications until turned off")
@@ -365,6 +453,8 @@ class MistShell(Gtk.Application):
         self._append_brightness_control(content)
         self._append_audio_row(content)
         self._append_utility_buttons(content)
+        self._append_accessibility_tools(content)
+        self._append_input_tools(content)
         self._append_session_controls(content)
 
         self.error_label = Gtk.Label(label="")
@@ -485,6 +575,133 @@ class MistShell(Gtk.Application):
             row.append(button)
         parent.append(row)
 
+    def _append_accessibility_tools(self, parent: Gtk.Box) -> None:
+        row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        label = Gtk.Label(label="Accessibility")
+        label.set_xalign(0)
+        label.set_hexpand(True)
+        label.add_css_class("status-name")
+        row.append(label)
+        screen_reader = Gtk.Button(label="Start screen reader")
+        screen_reader.set_tooltip_text("Launch Orca (Super+Alt+S)")
+        screen_reader.add_css_class("small-button")
+        screen_reader.connect("clicked", self._open_utility, "screen-reader")
+        row.append(screen_reader)
+        parent.append(row)
+
+    def _append_input_tools(self, parent: Gtk.Box) -> None:
+        row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        label = Gtk.Label(label="Input")
+        label.set_xalign(0)
+        label.set_hexpand(True)
+        label.add_css_class("status-name")
+        row.append(label)
+        layout_button = Gtk.Button(label="Keyboard layout")
+        layout_button.set_tooltip_text("Choose the keyboard layout for this session")
+        layout_button.add_css_class("small-button")
+        layout_button.connect("clicked", self._open_keyboard_layout_dialog)
+        row.append(layout_button)
+        parent.append(row)
+
+    def _open_keyboard_layout_dialog(self, _button: Gtk.Button) -> None:
+        if self.keyboard_dialog is not None:
+            self.keyboard_dialog.present()
+            return
+        try:
+            layouts = available_layout_choices()
+            selected_layout = current_layout()
+        except KeyboardLayoutError as exc:
+            if self.error_label is not None:
+                self.error_label.set_text(str(exc))
+            return
+
+        dialog = Gtk.Dialog(title="Keyboard layout", transient_for=self.quick_panel, modal=True)
+        self._apply_window_accessibility(dialog)
+        dialog.set_default_size(440, 460)
+        content = dialog.get_content_area()
+        content.set_spacing(10)
+        content.set_margin_top(16)
+        content.set_margin_bottom(16)
+        content.set_margin_start(16)
+        content.set_margin_end(16)
+        note = Gtk.Label(label="Select a layout or variant. Mist asks labwc to reload the keyboard configuration.")
+        note.set_wrap(True)
+        note.set_xalign(0)
+        note.add_css_class("muted")
+        content.append(note)
+
+        search = Gtk.SearchEntry()
+        search.set_placeholder_text("Search layouts")
+        content.append(search)
+        layout_list = Gtk.ListBox()
+        layout_list.set_selection_mode(Gtk.SelectionMode.SINGLE)
+        self.keyboard_layout_rows = {}
+        selected_row: Gtk.ListBoxRow | None = None
+        for layout in layouts:
+            row = Gtk.ListBoxRow()
+            row.set_activatable(True)
+            row.set_selectable(True)
+            variant_suffix = f", {layout.variant}" if layout.variant else ""
+            label = Gtk.Label(label=f"{layout.name} ({layout.code}{variant_suffix})")
+            label.set_xalign(0)
+            label.set_margin_top(6)
+            label.set_margin_bottom(6)
+            label.set_margin_start(8)
+            label.set_margin_end(8)
+            row.set_child(label)
+            layout_list.append(row)
+            self.keyboard_layout_rows[row] = layout
+            if (layout.code, layout.variant) == selected_layout:
+                selected_row = row
+        if selected_row is not None:
+            layout_list.select_row(selected_row)
+        search.connect("search-changed", self._filter_keyboard_layouts)
+        self.keyboard_search = search
+        self.keyboard_list = layout_list
+        scroller = Gtk.ScrolledWindow()
+        scroller.set_vexpand(True)
+        scroller.set_child(layout_list)
+        content.append(scroller)
+        dialog.add_button("Cancel", Gtk.ResponseType.CANCEL)
+        dialog.add_button("Apply", Gtk.ResponseType.ACCEPT)
+        dialog.connect("response", self._keyboard_layout_response)
+        dialog.connect("close-request", self._keyboard_layout_closed)
+        self.keyboard_dialog = dialog
+        dialog.present()
+        GLib.idle_add(self._focus_keyboard_search)
+
+    def _filter_keyboard_layouts(self, _entry: Gtk.SearchEntry) -> None:
+        query = self.keyboard_search.get_text().strip().casefold() if self.keyboard_search else ""
+        for row, layout in self.keyboard_layout_rows.items():
+            row.set_visible(not query or query in layout.code.casefold() or query in layout.name.casefold())
+
+    def _focus_keyboard_search(self) -> bool:
+        if self.keyboard_dialog is not None and self.keyboard_search is not None:
+            self.keyboard_search.grab_focus()
+        return GLib.SOURCE_REMOVE
+
+    def _keyboard_layout_response(self, dialog: Gtk.Dialog, response: int) -> None:
+        selected = self.keyboard_list.get_selected_row() if self.keyboard_list is not None else None
+        layout = self.keyboard_layout_rows.get(selected) if selected is not None else None
+        dialog.close()
+        if response != Gtk.ResponseType.ACCEPT:
+            return
+        if layout is None:
+            if self.error_label is not None:
+                self.error_label.set_text("Select a keyboard layout first.")
+            return
+        self._run_action(
+            lambda: self.services.set_keyboard_layout(layout.code, layout.variant),
+            success_message=f"Keyboard layout set to {layout.name}.",
+        )
+
+    def _keyboard_layout_closed(self, _dialog: Gtk.Dialog) -> bool:
+        self.keyboard_dialog = None
+        self.keyboard_search = None
+        self.keyboard_list = None
+        self.keyboard_layout_rows = {}
+        return False
+
     def _open_utility(self, _button: Gtk.Button, utility: str) -> None:
         try:
             self.services.open_utility(utility)
@@ -498,6 +715,7 @@ class MistShell(Gtk.Application):
             return
 
         dialog = Gtk.Dialog(title="Wi-Fi networks", transient_for=self.quick_panel, modal=True)
+        self._apply_window_accessibility(dialog)
         dialog.set_default_size(440, 480)
         content = dialog.get_content_area()
         content.set_spacing(12)
@@ -562,6 +780,7 @@ class MistShell(Gtk.Application):
             self.saved_wifi_dialog.present()
             return
         dialog = Gtk.Dialog(title="Saved Wi-Fi networks", transient_for=self.wifi_dialog, modal=True)
+        self._apply_window_accessibility(dialog)
         dialog.set_default_size(400, 360)
         content = dialog.get_content_area()
         content.set_spacing(10)
@@ -655,6 +874,7 @@ class MistShell(Gtk.Application):
             return
 
         dialog = Gtk.Dialog(title="Join a hidden Wi-Fi network", transient_for=self.wifi_dialog, modal=True)
+        self._apply_window_accessibility(dialog)
         dialog.add_button("Cancel", Gtk.ResponseType.CANCEL)
         dialog.add_button("Connect", Gtk.ResponseType.ACCEPT)
         content = dialog.get_content_area()
@@ -870,6 +1090,7 @@ class MistShell(Gtk.Application):
                 pass
 
         dialog = Gtk.Dialog(title="Connect to Wi-Fi", transient_for=self.wifi_dialog, modal=True)
+        self._apply_window_accessibility(dialog)
         dialog.add_button("Cancel", Gtk.ResponseType.CANCEL)
         dialog.add_button("Connect", Gtk.ResponseType.ACCEPT)
         content = dialog.get_content_area()
@@ -1014,6 +1235,7 @@ class MistShell(Gtk.Application):
             transient_for=self.quick_panel,
             modal=True,
         )
+        self._apply_window_accessibility(dialog)
         dialog.add_button("Cancel", Gtk.ResponseType.CANCEL)
         dialog.add_button("Continue", Gtk.ResponseType.ACCEPT)
         label = Gtk.Label(label=f"Do you want to {action.replace('poweroff', 'shut down').replace('reboot', 'restart')} this computer?")
@@ -1165,7 +1387,7 @@ class MistShell(Gtk.Application):
             button.set_label(title)
             button.set_sensitive(enabled and not self._action_running)
 
-    def _run_action(self, operation) -> None:
+    def _run_action(self, operation, success_message: str = "") -> None:
         if self._action_running:
             return
         self._action_running = True
@@ -1182,20 +1404,24 @@ class MistShell(Gtk.Application):
                 operation()
             except (ServiceUnavailable, GLib.Error, OSError, ValueError) as exc:
                 error = str(exc)
-            GLib.idle_add(self._action_finished, error)
+            GLib.idle_add(self._action_finished, error, success_message)
 
         threading.Thread(target=worker, daemon=True, name="mist-action").start()
 
-    def _action_finished(self, error: str) -> bool:
+    def _action_finished(self, error: str, success_message: str = "") -> bool:
         self._action_running = False
-        if error and self.error_label is not None:
-            self.error_label.set_text(f"Could not change setting: {error}")
+        if self.error_label is not None:
+            if error:
+                self.error_label.set_text(f"Could not change setting: {error}")
+            elif success_message:
+                self.error_label.set_text(success_message)
         self._refresh_status()
         return False
 
     def _update_clock(self) -> bool:
         if self.clock_label is not None:
-            self.clock_label.set_text(datetime.now().astimezone().strftime("%a  %d %b   %H:%M"))
+            clock_format = "%a  %d %b   %H:%M" if self.clock_24_hour else "%a  %d %b   %I:%M %p"
+            self.clock_label.set_text(datetime.now().astimezone().strftime(clock_format))
         return True
 
 

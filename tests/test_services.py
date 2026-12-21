@@ -51,6 +51,7 @@ class SystemUtilityTests(unittest.TestCase):
             "bluetooth": ("blueman-manager", "/usr/bin/blueman-manager"),
             "display": ("wdisplays", "/usr/bin/wdisplays"),
             "audio": ("pavucontrol", "/usr/bin/pavucontrol"),
+            "screen-reader": ("orca", "/usr/bin/orca"),
         }
         for utility, (command, binary) in launchers.items():
             with self.subTest(utility=utility):
@@ -71,9 +72,38 @@ class SystemUtilityTests(unittest.TestCase):
             ):
                 self.services_module.SystemServices.open_utility("bluetooth")
 
+    def test_missing_screen_reader_reports_clear_error(self):
+        with patch.object(self.services_module.shutil, "which", return_value=None):
+            with self.assertRaisesRegex(
+                self.services_module.ServiceUnavailable, "Screen reader is not installed"
+            ):
+                self.services_module.SystemServices.open_utility("screen-reader")
+
     def test_unknown_utility_is_rejected(self):
         with self.assertRaisesRegex(ValueError, "Unknown settings utility"):
             self.services_module.SystemServices.open_utility("arbitrary command")
+
+    def test_keyboard_layout_saves_and_reconfigures_labwc_without_a_shell(self):
+        with (
+            patch.object(self.services_module.shutil, "which", return_value="/usr/bin/labwc"),
+            patch.object(self.services_module, "save_layout") as save,
+            patch.object(self.services_module.subprocess, "run") as run,
+        ):
+            self.services_module.SystemServices.set_keyboard_layout("us", "dvorak")
+        save.assert_called_once_with("us", variant="dvorak")
+        args, kwargs = run.call_args
+        self.assertEqual(args[0], ["/usr/bin/labwc", "--reconfigure"])
+        self.assertTrue(kwargs["check"])
+        self.assertEqual(kwargs["timeout"], 4)
+
+    def test_keyboard_layout_rejects_missing_labwc(self):
+        with (
+            patch.object(self.services_module.shutil, "which", return_value=None),
+            patch.object(self.services_module, "save_layout") as save,
+        ):
+            with self.assertRaisesRegex(self.services_module.ServiceUnavailable, "labwc is not installed"):
+                self.services_module.SystemServices.set_keyboard_layout("gb")
+        save.assert_not_called()
 
     def test_notification_mode_reads_mako_modes(self):
         with patch.object(

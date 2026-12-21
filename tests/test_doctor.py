@@ -51,6 +51,7 @@ class CompatibilityReportTests(unittest.TestCase):
         self.assertEqual(keyed[("platform", "CPU architecture")].detail, "x86_64")
         self.assertEqual(keyed[("session", "Wayland display")].status, "PASS")
         self.assertEqual(keyed[("session", "Session type")].status, "PASS")
+        self.assertEqual(keyed[("software", "Mist launchers")].status, "PASS")
 
     def test_report_detects_present_and_absent_optional_hardware(self):
         wifi = self.make("sys/class/net/wlp1s0/wireless")
@@ -73,7 +74,10 @@ class CompatibilityReportTests(unittest.TestCase):
         self.assertEqual(keyed[("hardware", "Bluetooth")].status, "PRESENT")
         self.assertEqual(keyed[("hardware", "Backlight")].status, "ABSENT")
         self.assertEqual(keyed[("hardware", "Graphics")].status, "PRESENT")
-        self.assertEqual(keyed[("software", "Mist helper commands")].status, "INFO")
+        self.assertEqual(keyed[("software", "Mist launchers")].status, "WARN")
+        self.assertIn("mist-shell", keyed[("software", "Mist launchers")].detail)
+        self.assertEqual(keyed[("software", "Desktop helper commands")].status, "INFO")
+        self.assertIn("orca", keyed[("software", "Desktop helper commands")].detail)
 
     def test_report_marks_non_debian_release_as_warning_not_failure(self):
         (self.root / "etc/os-release").write_text('ID=ubuntu\nVERSION_CODENAME=noble\n')

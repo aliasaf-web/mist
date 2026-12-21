@@ -24,6 +24,8 @@
 | Battery and power | [UPower reference manual](https://upower.freedesktop.org/docs/UPower.html); [Power Profiles daemon docs](https://upower.pages.freedesktop.org/power-profiles-daemon/) | Current upstream docs checked | 2026-12-20 | Check actual support on each device; battery and power features vary by hardware. |
 | Audio | [Debian WirePlumber package](https://packages.debian.org/trixie/wireplumber); [WirePlumber wpctl manual](https://pipewire.pages.freedesktop.org/wireplumber/man/wpctl.html); [Debian pavucontrol package](https://packages.debian.org/trixie/sound/pavucontrol) | WirePlumber 0.5.8-2 in trixie; pavucontrol in trixie | 2026-12-20 | Volume and mute use `wpctl`; Mist launches pavucontrol for device selection. Verify output/input switching and hot-plug on target hardware. |
 | Notifications | [Freedesktop Desktop Notifications Specification](https://specifications.freedesktop.org/notification/latest-single/); [Debian Mako package](https://packages.debian.org/trixie/mako-notifier); [mako(5)](https://manpages.debian.org/trixie/mako-notifier/mako.5.en.html); [makoctl(1)](https://manpages.debian.org/trixie/mako-notifier/makoctl.1.en.html) | Debian trixie Mako 1.10 series | 2026-12-20 | Mist uses Mako's `do-not-disturb` mode, caps history at 100 items, and renders `makoctl history` output as plain text for compatibility with Mako 1.10. |
+| Keyboard layouts | [labwc configuration manual](https://labwc.github.io/labwc-config.5.html); [labwc getting started](https://labwc.github.io/getting-started.html); [Debian xkb-data package](https://packages.debian.org/trixie/xkb-data) | labwc 0.8.3; xkb-data 2.42-1 in trixie | 2026-12-20 | Labwc reads `XKB_DEFAULT_LAYOUT` and `XKB_DEFAULT_VARIANT` from its environment file and reloads environment files on `--reconfigure`. Mist reads the installed evdev layout/variant list and preserves other lines in the user's labwc environment file. Keyboard model and XKB options are not yet configurable. |
+| Screen reader | [Debian Orca package](https://packages.debian.org/trixie/orca); [Orca manual](https://manpages.debian.org/trixie/orca/orca.1.en.html) | Debian trixie Orca package and manual checked | 2026-12-20 | Mist includes an on-demand Orca launcher and `Super+Alt+S` shortcut; it deliberately does not auto-start speech. Test AT-SPI, speech, focus announcements, keyboard operation, and the greeter on the intended session. Orca is not a magnifier. |
 | Graphics, firmware, and target hardware |  |  |  | Must be filled in after the actual computer models are known. |
 | Security updates and recovery |  |  |  | Research before implementation and installation. |
 
@@ -40,7 +42,7 @@ These entries show code progress only. They do not replace the tested checkboxes
 
 | Feature | Code state | Tested on target PC/laptop |
 |---|---|---|
-| Wayland panel and clock | Implemented; graphical runtime test pending | Not tested |
+| Wayland panel and clock | Implemented with persistent 12/24-hour format selection; graphical runtime test pending | Not tested |
 | Search and launch installed apps | Implemented; graphical runtime test pending | Not tested |
 | Wi-Fi radio on/off | Implemented through NetworkManager D-Bus | Not tested |
 | Ethernet status | Quick panel lists wired interfaces and reports connected, connecting, unplugged, or not connected states via libnm | Not tested with live NetworkManager or hardware |
@@ -53,9 +55,9 @@ These entries show code progress only. They do not replace the tested checkboxes
 | Workspaces and window controls | Installer adds four labwc workspaces and Super+1–4 / Super+Shift+1–4 shortcuts only when no user rc.xml exists; no active-workspace indicator | Not tested; labwc behavior unverified |
 | Standard media/brightness keys | Default labwc config maps XF86 volume, mute, mic-mute, and brightness keys; brightness helper clamps 5–100% | Not tested; key names and hardware response vary by device |
 | Login/session configuration | Executable installer, gtkgreet/labwc lifecycle, and PAM Wayland environment config present | Not tested on Debian; recovery not exercised |
-| Compatibility diagnostics | `mist-doctor` reports distro/session/helper-command status and kernel-visible network, battery, Bluetooth, backlight, audio, input, and DRM devices; JSON supported | Tested against synthetic sysfs only; not a compatibility guarantee |
-| Accessibility — text size and keyboard focus | Quick controls toggle larger text across Mist and persist the choice privately under the user's XDG config directory; keyboard focus is visibly outlined and app search receives focus when opened | Preference storage tested; GTK rendering and complete keyboard-only flow not run |
-| Display/input settings | Displays button opens wdisplays; input settings are not implemented in Mist | Not tested; compositor protocol support and hardware behavior unknown |
+| Compatibility diagnostics | `mist-doctor` reports distro/session status, missing installed Mist launchers, optional desktop helpers, and kernel-visible network, battery, Bluetooth, backlight, audio, input, and DRM devices; JSON supported | Tested against synthetic sysfs only; not a compatibility guarantee |
+| Accessibility — text size, contrast, keyboard focus, and screen reader | Quick controls persist larger text/high contrast for Mist's shell and dialogs; Orca can be launched from controls or `Super+Alt+S`; keyboard focus is visible and app search receives focus on open | Preference storage tested; Orca, GTK rendering, and complete keyboard-only flow not tested |
+| Display/input settings | Displays button opens wdisplays; keyboard-layout dialog lists xkb-data layouts/variants, saves per-user labwc environment settings, and requests compositor reconfiguration | Logic and packaging unit-tested; live layout switching and external keyboard behavior not tested |
 
 ## 1. Target hardware record
 

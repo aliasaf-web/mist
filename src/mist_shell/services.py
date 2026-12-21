@@ -9,6 +9,8 @@ import subprocess
 from dataclasses import dataclass
 from typing import Any
 
+from mist_shell.keyboard import KeyboardLayoutError, save_layout
+
 import gi
 
 gi.require_version("Gio", "2.0")
@@ -153,6 +155,29 @@ class SystemServices:
             GLib.Variant("b", enabled),
         )
 
+    @staticmethod
+    def set_keyboard_layout(layout: str, variant: str = "") -> None:
+        binary = shutil.which("labwc")
+        if not binary:
+            raise ServiceUnavailable("labwc is not installed")
+        try:
+            save_layout(layout, variant=variant)
+        except (KeyboardLayoutError, ValueError) as exc:
+            raise ServiceUnavailable(str(exc)) from exc
+        try:
+            subprocess.run(
+                [binary, "--reconfigure"],
+                check=True,
+                capture_output=True,
+                text=True,
+                timeout=4,
+                env={**os.environ, "PATH": "/usr/bin:/bin", "LC_ALL": "C"},
+            )
+        except (OSError, subprocess.SubprocessError) as exc:
+            raise ServiceUnavailable(
+                "Layout saved, but labwc could not reload it. Log out and back in to apply the change."
+            ) from exc
+
     def notifications_do_not_disturb(self) -> bool:
         modes = self._run_makoctl("mode")
         return "do-not-disturb" in modes.split()
@@ -192,6 +217,7 @@ class SystemServices:
             "bluetooth": ("blueman-manager", "Bluetooth device manager"),
             "display": ("wdisplays", "Display settings"),
             "audio": ("pavucontrol", "Audio settings"),
+            "screen-reader": ("orca", "Screen reader"),
         }
         if name not in commands:
             raise ValueError("Unknown settings utility")
