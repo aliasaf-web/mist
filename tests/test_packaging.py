@@ -108,6 +108,7 @@ class SessionPackagingTests(unittest.TestCase):
         self.assertIn("self.apps_search.grab_focus()", shell)
         self.assertIn("matches_application(search_text, query)", shell)
         self.assertIn('Gtk.Label(label="No apps match your search.")', shell)
+        self.assertIn("Gtk.Image.new_from_gicon(app_icon)", shell)
         self.assertIn('detail.add_css_class("app-description")', shell)
         self.assertIn(".app-description", stylesheet)
         self.assertIn("self.apps_empty_label.set_visible(bool(query) and visible_count == 0)", shell)
