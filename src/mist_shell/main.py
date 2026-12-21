@@ -111,10 +111,6 @@ class MistShell(Gtk.Application):
         self._snapshot: dict[str, object | None] = {}
         self._refreshing = False
         self._action_running = False
-        try:
-            self.network_manager = NetworkManagerController()
-        except (NetworkError, GLib.Error):
-            self.network_manager = None
 
     def do_activate(self) -> None:
         if self.panel is not None:
@@ -1728,6 +1724,12 @@ class MistShell(Gtk.Application):
         return True
 
     def _collect_status(self) -> None:
+        if self.network_manager is None:
+            try:
+                self.network_manager = NetworkManagerController()
+            except (NetworkError, GLib.Error):
+                pass
+
         snapshot: dict[str, object | None] = {}
         readers = {
             "wifi": self.services.wifi_enabled,
@@ -1747,6 +1749,10 @@ class MistShell(Gtk.Application):
             except (ServiceUnavailable, NetworkError, GLib.Error, OSError, TypeError, ValueError) as exc:
                 snapshot[key] = None
                 snapshot[f"{key}_error"] = str(exc)
+                if key in {"ethernet", "wifi_connection"} and isinstance(
+                    exc, (NetworkError, GLib.Error)
+                ):
+                    self.network_manager = None
         GLib.idle_add(self._apply_status, snapshot)
 
     def _apply_status(self, snapshot: dict[str, object | None]) -> bool:

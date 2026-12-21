@@ -216,6 +216,8 @@ class SessionPackagingTests(unittest.TestCase):
         shell = (ROOT / "src/mist_shell/main.py").read_text()
         network = (ROOT / "src/mist_shell/network.py").read_text()
         self.assertIn("self.network_manager.wifi_connection_status", shell)
+        self.assertIn("if self.network_manager is None:", shell)
+        self.assertIn("self.network_manager = NetworkManagerController()", shell)
         self.assertIn("except (ServiceUnavailable, NetworkError", shell)
         self.assertIn("wifi_connection if isinstance(wifi_connection, str)", shell)
         self.assertIn('return f"Connected · {name}"', network)
