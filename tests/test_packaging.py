@@ -72,6 +72,15 @@ class SessionPackagingTests(unittest.TestCase):
         self.assertIn('popover.connect("notify::visible", self._apps_popover_visibility_changed)', shell)
         self.assertIn("self.apps_search.grab_focus()", shell)
 
+    def test_enterprise_wifi_includes_eap_tls_certificate_controls(self):
+        shell = (ROOT / "src/mist_shell/main.py").read_text()
+        network = (ROOT / "src/mist_shell/network.py").read_text()
+        self.assertIn('"EAP-TLS (client certificate)"', shell)
+        self.assertIn('"Client certificate file path"', shell)
+        self.assertIn('"Private key file path"', shell)
+        self.assertIn('security_8021x.set_property("client-cert", client_certificate)', network)
+        self.assertIn('security_8021x.set_property("private-key", private_key)', network)
+
     def test_screen_reader_launcher_is_on_demand(self):
         shell = (ROOT / "src/mist_shell/main.py").read_text()
         services = (ROOT / "src/mist_shell/services.py").read_text()
