@@ -16,7 +16,7 @@ Updates to the kernel or core session packages may require a restart. Save your 
 
 ## Troubleshooting and recovery
 
-- Run `mist-doctor` for a read-only inventory of the current system, session, and kernel-visible devices. Its findings do not prove that hardware works.
+- Run `mist-doctor` for a read-only inventory of the current system, session, kernel-visible devices, and whether an active APT security source appears configured. Source detection does not verify signatures, repository freshness, or that the current release is correctly configured; its findings do not prove that hardware works.
 - For login problems, use a text console and inspect `systemctl status greetd.service` and `journalctl -b -u greetd.service`.
 - For broader session errors, inspect `journalctl -b` and look for Mist, labwc, Mako, or swayidle messages. Mist also captures session-process output in `$XDG_STATE_HOME/mist/session.log` (normally `~/.local/state/mist/session.log`) with owner-only permissions; the previous log is rotated at session startup if it exceeds 1 MiB.
 - Keep a working text-console login available until the graphical login has been tested.
