@@ -36,6 +36,12 @@ def load_large_text(config_home: Path | None = None) -> bool:
     return value if isinstance(value, bool) else False
 
 
+def load_high_contrast(config_home: Path | None = None) -> bool:
+    """Read the high-contrast preference; malformed or missing files use defaults."""
+    value = _read_preferences(config_home).get("high_contrast")
+    return value if isinstance(value, bool) else False
+
+
 def load_clock_24_hour(config_home: Path | None = None) -> bool:
     """Read the clock format preference; preserve Mist's 24-hour default."""
     value = _read_preferences(config_home).get("clock_24_hour")
@@ -78,3 +84,8 @@ def save_large_text(enabled: bool, config_home: Path | None = None) -> None:
 def save_clock_24_hour(enabled: bool, config_home: Path | None = None) -> None:
     """Atomically save the clock format while preserving other preferences."""
     _save_boolean("clock_24_hour", enabled, config_home)
+
+
+def save_high_contrast(enabled: bool, config_home: Path | None = None) -> None:
+    """Atomically save the contrast setting while preserving other preferences."""
+    _save_boolean("high_contrast", enabled, config_home)

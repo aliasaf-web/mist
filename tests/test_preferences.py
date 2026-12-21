@@ -12,8 +12,10 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 from mist_shell.preferences import (
     PreferenceError,
     load_clock_24_hour,
+    load_high_contrast,
     load_large_text,
     save_clock_24_hour,
+    save_high_contrast,
     save_large_text,
 )
 
@@ -32,6 +34,7 @@ class AccessibilityPreferenceTests(unittest.TestCase):
                 json.dumps({"large_text": "yes"}), encoding="utf-8"
             )
             self.assertFalse(load_large_text(config_home))
+            self.assertFalse(load_high_contrast(config_home))
             self.assertTrue(load_clock_24_hour(config_home))
 
     def test_text_preference_round_trips_and_is_private(self):
@@ -57,12 +60,27 @@ class AccessibilityPreferenceTests(unittest.TestCase):
             self.assertTrue(load_clock_24_hour(config_home))
             self.assertTrue(load_large_text(config_home))
 
+    def test_high_contrast_round_trips_without_overwriting_other_preferences(self):
+        with tempfile.TemporaryDirectory() as directory:
+            config_home = Path(directory)
+            save_large_text(True, config_home)
+            save_clock_24_hour(False, config_home)
+            save_high_contrast(True, config_home)
+            self.assertTrue(load_large_text(config_home))
+            self.assertFalse(load_clock_24_hour(config_home))
+            self.assertTrue(load_high_contrast(config_home))
+            save_high_contrast(False, config_home)
+            self.assertFalse(load_high_contrast(config_home))
+            self.assertTrue(load_large_text(config_home))
+
     def test_only_boolean_values_can_be_saved(self):
         with tempfile.TemporaryDirectory() as directory:
             with self.assertRaises(ValueError):
                 save_large_text("true", Path(directory))
             with self.assertRaises(ValueError):
                 save_clock_24_hour(1, Path(directory))
+            with self.assertRaises(ValueError):
+                save_high_contrast("yes", Path(directory))
 
     def test_save_failure_has_actionable_error(self):
         with tempfile.TemporaryDirectory() as directory:

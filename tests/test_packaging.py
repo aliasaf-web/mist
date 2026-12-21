@@ -71,6 +71,14 @@ class SessionPackagingTests(unittest.TestCase):
         self.assertIn('popover.connect("notify::visible", self._apps_popover_visibility_changed)', shell)
         self.assertIn("self.apps_search.grab_focus()", shell)
 
+    def test_high_contrast_control_styles_shell_and_dialogs(self):
+        shell = (ROOT / "src/mist_shell/main.py").read_text()
+        stylesheet = (ROOT / "src/mist_shell/style.css").read_text()
+        self.assertIn('Gtk.CheckButton(label="High contrast")', shell)
+        self.assertIn("self._apply_window_high_contrast(dialog)", shell)
+        self.assertIn(".high-contrast .quick-card", stylesheet)
+        self.assertIn("load_high_contrast", shell)
+
     def test_clock_format_control_is_persisted_and_applied(self):
         shell = (ROOT / "src/mist_shell/main.py").read_text()
         self.assertIn('Gtk.CheckButton(label="24-hour clock")', shell)

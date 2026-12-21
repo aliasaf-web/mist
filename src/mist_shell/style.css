@@ -134,6 +134,45 @@ listbox row:focus {
   outline-offset: 2px;
 }
 
+.high-contrast,
+.high-contrast * {
+  color: #ffffff;
+}
+
+.high-contrast .panel,
+.high-contrast .quick-card,
+.high-contrast .apps-popover {
+  background-color: #000000;
+  border-color: #ffffff;
+}
+
+.high-contrast button,
+.high-contrast checkbutton,
+.high-contrast entry,
+.high-contrast searchentry,
+.high-contrast textview {
+  color: #ffffff;
+  background-color: #000000;
+  border-color: #ffffff;
+}
+
+.high-contrast button:hover,
+.high-contrast checkbutton:checked {
+  color: #000000;
+  background-color: #ffffff;
+}
+
+.high-contrast .muted,
+.high-contrast .clock,
+.high-contrast .status-name {
+  color: #ffffff;
+}
+
+.high-contrast *:focus {
+  outline-color: #ffff00;
+  outline-width: 3px;
+}
+
 .large-text,
 .large-text * {
   font-size: 17px;

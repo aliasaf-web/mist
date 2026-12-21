@@ -35,8 +35,10 @@ from mist_shell.network import EthernetInterface, NetworkError, NetworkManagerCo
 from mist_shell.preferences import (
     PreferenceError,
     load_clock_24_hour,
+    load_high_contrast,
     load_large_text,
     save_clock_24_hour,
+    save_high_contrast,
     save_large_text,
 )
 from mist_shell.power import LowBatteryAlert
@@ -64,11 +66,14 @@ class MistShell(Gtk.Application):
         self.brightness_timer_id = 0
         self.large_text_enabled = load_large_text()
         self.clock_24_hour = load_clock_24_hour()
+        self.high_contrast_enabled = load_high_contrast()
         self.low_battery_alert = LowBatteryAlert()
         self.large_text_toggle: Gtk.CheckButton | None = None
         self.large_text_handler_id: int | None = None
         self.clock_24_hour_toggle: Gtk.CheckButton | None = None
         self.clock_24_hour_handler_id: int | None = None
+        self.high_contrast_toggle: Gtk.CheckButton | None = None
+        self.high_contrast_handler_id: int | None = None
         self.dnd_toggle: Gtk.CheckButton | None = None
         self.dnd_handler_id: int | None = None
         self.notification_history_dialog: Gtk.Dialog | None = None
@@ -105,6 +110,7 @@ class MistShell(Gtk.Application):
         self._build_quick_panel()
         self._build_panel()
         self._apply_large_text()
+        self._apply_high_contrast()
         self._update_clock()
         GLib.timeout_add_seconds(20, self._update_clock)
         GLib.timeout_add_seconds(5, self._refresh_status)
@@ -164,6 +170,29 @@ class MistShell(Gtk.Application):
         if self.panel is not None:
             self.panel.set_default_size(900, 72 if self.large_text_enabled else 54)
 
+    def _high_contrast_toggled(self, toggle: Gtk.CheckButton) -> None:
+        enabled = toggle.get_active()
+        try:
+            save_high_contrast(enabled)
+        except PreferenceError as exc:
+            self._restore_toggle(toggle, self.high_contrast_handler_id, self.high_contrast_enabled)
+            if self.error_label is not None:
+                self.error_label.set_text(str(exc))
+            return
+        self.high_contrast_enabled = enabled
+        self._apply_high_contrast()
+
+    def _apply_window_high_contrast(self, window: Gtk.Window) -> None:
+        if self.high_contrast_enabled:
+            window.add_css_class("high-contrast")
+        else:
+            window.remove_css_class("high-contrast")
+
+    def _apply_high_contrast(self) -> None:
+        for window in (self.panel, self.quick_panel):
+            if window is not None:
+                self._apply_window_high_contrast(window)
+
     def _dnd_toggled(self, toggle: Gtk.CheckButton) -> None:
         enabled = toggle.get_active()
         self._run_action(lambda: self.services.set_notifications_do_not_disturb(enabled))
@@ -173,6 +202,7 @@ class MistShell(Gtk.Application):
             self.notification_history_dialog.present()
             return
         dialog = Gtk.Dialog(title="Notification history", transient_for=self.quick_panel, modal=True)
+        self._apply_window_high_contrast(dialog)
         dialog.set_default_size(520, 420)
         content = dialog.get_content_area()
         content.set_margin_top(14)
@@ -395,6 +425,14 @@ class MistShell(Gtk.Application):
         )
         content.append(self.clock_24_hour_toggle)
 
+        self.high_contrast_toggle = Gtk.CheckButton(label="High contrast")
+        self.high_contrast_toggle.set_tooltip_text("Use stronger contrast for Mist's shell controls")
+        self.high_contrast_toggle.set_active(self.high_contrast_enabled)
+        self.high_contrast_handler_id = self.high_contrast_toggle.connect(
+            "toggled", self._high_contrast_toggled
+        )
+        content.append(self.high_contrast_toggle)
+
         self.dnd_toggle = Gtk.CheckButton(label="Do not disturb")
         self.dnd_toggle.set_tooltip_text("Hide incoming notifications until turned off")
         self.dnd_handler_id = self.dnd_toggle.connect("toggled", self._dnd_toggled)
@@ -559,6 +597,7 @@ class MistShell(Gtk.Application):
             return
 
         dialog = Gtk.Dialog(title="Keyboard layout", transient_for=self.quick_panel, modal=True)
+        self._apply_window_high_contrast(dialog)
         dialog.set_default_size(440, 460)
         content = dialog.get_content_area()
         content.set_spacing(10)
@@ -657,6 +696,7 @@ class MistShell(Gtk.Application):
             return
 
         dialog = Gtk.Dialog(title="Wi-Fi networks", transient_for=self.quick_panel, modal=True)
+        self._apply_window_high_contrast(dialog)
         dialog.set_default_size(440, 480)
         content = dialog.get_content_area()
         content.set_spacing(12)
@@ -721,6 +761,7 @@ class MistShell(Gtk.Application):
             self.saved_wifi_dialog.present()
             return
         dialog = Gtk.Dialog(title="Saved Wi-Fi networks", transient_for=self.wifi_dialog, modal=True)
+        self._apply_window_high_contrast(dialog)
         dialog.set_default_size(400, 360)
         content = dialog.get_content_area()
         content.set_spacing(10)
@@ -814,6 +855,7 @@ class MistShell(Gtk.Application):
             return
 
         dialog = Gtk.Dialog(title="Join a hidden Wi-Fi network", transient_for=self.wifi_dialog, modal=True)
+        self._apply_window_high_contrast(dialog)
         dialog.add_button("Cancel", Gtk.ResponseType.CANCEL)
         dialog.add_button("Connect", Gtk.ResponseType.ACCEPT)
         content = dialog.get_content_area()
@@ -1029,6 +1071,7 @@ class MistShell(Gtk.Application):
                 pass
 
         dialog = Gtk.Dialog(title="Connect to Wi-Fi", transient_for=self.wifi_dialog, modal=True)
+        self._apply_window_high_contrast(dialog)
         dialog.add_button("Cancel", Gtk.ResponseType.CANCEL)
         dialog.add_button("Connect", Gtk.ResponseType.ACCEPT)
         content = dialog.get_content_area()
@@ -1173,6 +1216,7 @@ class MistShell(Gtk.Application):
             transient_for=self.quick_panel,
             modal=True,
         )
+        self._apply_window_high_contrast(dialog)
         dialog.add_button("Cancel", Gtk.ResponseType.CANCEL)
         dialog.add_button("Continue", Gtk.ResponseType.ACCEPT)
         label = Gtk.Label(label=f"Do you want to {action.replace('poweroff', 'shut down').replace('reboot', 'restart')} this computer?")
