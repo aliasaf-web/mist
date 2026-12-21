@@ -83,7 +83,8 @@ class SessionPackagingTests(unittest.TestCase):
         shell = (ROOT / "src/mist_shell/main.py").read_text()
         stylesheet = (ROOT / "src/mist_shell/style.css").read_text()
         self.assertIn('Gtk.CheckButton(label="High contrast")', shell)
-        self.assertIn("self._apply_window_high_contrast(dialog)", shell)
+        self.assertIn("self._apply_window_accessibility(dialog)", shell)
+        self.assertIn('(\"large-text\", self.large_text_enabled)', shell)
         self.assertIn(".high-contrast .quick-card", stylesheet)
         self.assertIn("load_high_contrast", shell)
 
