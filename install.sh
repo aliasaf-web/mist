@@ -159,7 +159,7 @@ install -D -m 0644 "$REPO_ROOT/packaging/wayland-sessions/mist.desktop" \
 if [ ! -d "$HOME_DIR/.config/mako" ]; then
     install -d -o "$TARGET_USER" -g "$TARGET_GROUP" -m 0755 "$HOME_DIR/.config/mako"
 fi
-if [ ! -e "$HOME_DIR/.config/mako/config" ]; then
+if [ ! -e "$HOME_DIR/.config/mako/config" ] && [ ! -L "$HOME_DIR/.config/mako/config" ]; then
     install -o "$TARGET_USER" -g "$TARGET_GROUP" -m 0644 \
         "$REPO_ROOT/config/mako/config" "$HOME_DIR/.config/mako/config"
 fi
