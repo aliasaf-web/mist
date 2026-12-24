@@ -8,7 +8,10 @@ from typing import Any
 def application_search_text(app: Any) -> str:
     """Build a case-insensitive search index from public app metadata."""
     values: list[str] = []
-    for attribute in ("get_display_name", "get_name", "get_generic_name", "get_description", "get_executable"):
+    for attribute in (
+        "get_display_name", "get_name", "get_generic_name", "get_description",
+        "get_executable", "get_categories",
+    ):
         getter = getattr(app, attribute, None)
         if not callable(getter):
             continue

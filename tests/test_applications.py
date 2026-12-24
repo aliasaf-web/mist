@@ -30,6 +30,9 @@ class FakeAppInfo:
     def get_keywords(self):
         return ["PDF", "paper", "read"]
 
+    def get_categories(self):
+        return "Graphics;Viewer;"
+
 
 class ApplicationSearchTests(unittest.TestCase):
     def test_search_index_includes_desktop_app_metadata(self):
@@ -38,10 +41,11 @@ class ApplicationSearchTests(unittest.TestCase):
         self.assertIn("view and print documents", text)
         self.assertIn("pdf", text)
         self.assertIn("evince", text)
+        self.assertIn("graphics;viewer", text)
 
     def test_queries_match_name_description_executable_and_keywords(self):
         text = application_search_text(FakeAppInfo())
-        for query in ("document", "print", "evince", "paper", "PDF read"):
+        for query in ("document", "print", "evince", "paper", "PDF read", "viewer"):
             with self.subTest(query=query):
                 self.assertTrue(matches_application(text, query))
 
