@@ -60,6 +60,20 @@ class ApplicationSearchTests(unittest.TestCase):
         self.assertFalse(matches_application(text, "viewer spreadsheet"))
         self.assertTrue(matches_application(text, "  "))
 
+    def test_search_matches_accented_names_with_or_without_diacritics(self):
+        class LocalizedAppInfo:
+            def get_display_name(self):
+                return "Café Résumé"
+
+            def get_keywords(self):
+                return ["naïve", "Straße"]
+
+        text = application_search_text(LocalizedAppInfo())
+        for query in ("cafe resume", "Café Résumé", "naive", "STRASSE"):
+            with self.subTest(query=query):
+                self.assertTrue(matches_application(text, query))
+        self.assertTrue(matches_application("Cafe\u0301", "café"))
+
     def test_broken_optional_metadata_does_not_break_launcher_search(self):
         class BrokenAppInfo:
             def get_display_name(self):

@@ -2,7 +2,18 @@
 
 from __future__ import annotations
 
+import unicodedata
 from typing import Any
+
+
+def _search_fold(value: str) -> str:
+    """Normalize case and diacritics so localized names match common typing."""
+    decomposed = unicodedata.normalize("NFKD", value).casefold()
+    return "".join(
+        character
+        for character in decomposed
+        if not unicodedata.category(character).startswith("M")
+    )
 
 
 def application_display_name(app: Any) -> str:
@@ -58,10 +69,11 @@ def application_search_text(app: Any) -> str:
         if keywords:
             values.extend(word for word in keywords if isinstance(word, str) and word.strip())
 
-    return " ".join(values).casefold()
+    return _search_fold(" ".join(values))
 
 
 def matches_application(search_text: str, query: str) -> bool:
     """Match each query term against the application's indexed metadata."""
-    terms = query.casefold().split()
-    return not terms or all(term in search_text for term in terms)
+    normalized_text = _search_fold(search_text)
+    terms = _search_fold(query).split()
+    return not terms or all(term in normalized_text for term in terms)
