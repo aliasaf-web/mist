@@ -66,7 +66,11 @@ def _display_ssid(raw_ssid: bytes) -> str:
     """Decode an SSID for labels while escaping control and bidirectional characters."""
     decoded = raw_ssid.decode("utf-8", errors="replace")
     return "".join(
-        character if character.isprintable() else f"\\u{ord(character):04x}"
+        character
+        if character.isprintable()
+        else f"\\u{ord(character):04x}"
+        if ord(character) <= 0xFFFF
+        else f"\\U{ord(character):08x}"
         for character in decoded
     )
 

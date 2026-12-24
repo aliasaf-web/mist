@@ -536,7 +536,7 @@ class NetworkListTests(unittest.TestCase):
         self.assertEqual(networks[0].ssid, "Active")
 
     def test_non_utf8_and_control_characters_in_ssids_are_displayed_safely_and_connect(self):
-        raw_ssid = b"Cafe\xff\nGuest"
+        raw_ssid = b"Cafe\xff\nGuest" + "\U000e0001".encode("utf-8")
         access_point = _AccessPoint(raw_ssid, 75, path="/odd-ap")
         device = _Device([access_point], path="/wifi-device")
         profile = _FakeConnection()
@@ -553,7 +553,7 @@ class NetworkListTests(unittest.TestCase):
                 add_and_activate_connection_async=lambda *_arguments: None,
             )
             network = controller.list_networks()[0]
-            self.assertEqual(network.ssid, "Cafe�\\u000aGuest")
+            self.assertEqual(network.ssid, "Cafe�\\u000aGuest\\U000e0001")
             self.assertEqual(network.raw_ssid, raw_ssid)
             results = []
             controller.connect_async(network, "", results.append)
