@@ -8,7 +8,12 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
-from mist_shell.applications import application_search_text, matches_application
+from mist_shell.applications import (
+    application_description,
+    application_display_name,
+    application_search_text,
+    matches_application,
+)
 
 
 class FakeAppInfo:
@@ -67,6 +72,34 @@ class ApplicationSearchTests(unittest.TestCase):
                 raise RuntimeError("invalid keyword list")
 
         self.assertEqual(application_search_text(BrokenAppInfo()), "safe app")
+
+    def test_launcher_label_falls_back_when_display_name_is_broken(self):
+        class BrokenName:
+            def get_display_name(self):
+                raise RuntimeError("invalid display name")
+
+            def get_name(self):
+                return "Safe app"
+
+        self.assertEqual(application_display_name(BrokenName()), "Safe app")
+        self.assertEqual(application_description(BrokenName()), "")
+
+    def test_launcher_uses_stable_fallback_when_no_name_is_available(self):
+        class NamelessApp:
+            def get_display_name(self):
+                return None
+
+            def get_name(self):
+                return "  "
+
+            def get_id(self):
+                return "org.example.App.desktop"
+
+            def get_description(self):
+                return 42
+
+        self.assertEqual(application_display_name(NamelessApp()), "org.example.App.desktop")
+        self.assertEqual(application_description(NamelessApp()), "")
 
 
 if __name__ == "__main__":

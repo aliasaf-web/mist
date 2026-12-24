@@ -5,6 +5,33 @@ from __future__ import annotations
 from typing import Any
 
 
+def application_display_name(app: Any) -> str:
+    """Return a usable launcher label even when desktop metadata is broken."""
+    for attribute in ("get_display_name", "get_name", "get_id"):
+        getter = getattr(app, attribute, None)
+        if not callable(getter):
+            continue
+        try:
+            value = getter()
+        except Exception:
+            continue
+        if isinstance(value, str) and value.strip():
+            return value.strip()
+    return "Unknown application"
+
+
+def application_description(app: Any) -> str:
+    """Return optional descriptive text without trusting malformed app metadata."""
+    getter = getattr(app, "get_description", None)
+    if not callable(getter):
+        return ""
+    try:
+        value = getter()
+    except Exception:
+        return ""
+    return value.strip() if isinstance(value, str) else ""
+
+
 def application_search_text(app: Any) -> str:
     """Build a case-insensitive search index from public app metadata."""
     values: list[str] = []

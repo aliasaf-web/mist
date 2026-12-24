@@ -30,7 +30,12 @@ except (ImportError, ValueError, OSError) as exc:
     )
     raise SystemExit(1) from exc
 
-from mist_shell.applications import application_search_text, matches_application
+from mist_shell.applications import (
+    application_description,
+    application_display_name,
+    application_search_text,
+    matches_application,
+)
 from mist_shell.keyboard import (
     KeyboardLayout,
     KeyboardLayoutError,
@@ -375,25 +380,35 @@ class MistShell(Gtk.Application):
         self.app_rows.clear()
         self.app_search_index.clear()
 
-        found_apps = [app for app in Gio.AppInfo.get_all() if app.should_show()]
-        found_apps.sort(key=lambda app: app.get_display_name().casefold())
+        found_apps = []
+        for app in Gio.AppInfo.get_all():
+            try:
+                if app.should_show():
+                    found_apps.append(app)
+            except Exception:
+                # A malformed desktop entry should not prevent other apps from appearing.
+                continue
+        found_apps.sort(key=lambda app: application_display_name(app).casefold())
         for app in found_apps:
             row = Gtk.ListBoxRow()
             row.set_activatable(True)
             row.set_selectable(False)
             row.add_css_class("app-row")
             row_content = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
-            app_icon = app.get_icon()
+            try:
+                app_icon = app.get_icon()
+            except Exception:
+                app_icon = None
             if app_icon is not None:
                 icon = Gtk.Image.new_from_gicon(app_icon)
                 icon.set_pixel_size(28)
                 row_content.append(icon)
             details = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
-            label = Gtk.Label(label=app.get_display_name())
+            label = Gtk.Label(label=application_display_name(app))
             label.set_xalign(0)
             label.set_hexpand(True)
             details.append(label)
-            description = app.get_description()
+            description = application_description(app)
             if description:
                 detail = Gtk.Label(label=description)
                 detail.set_xalign(0)
@@ -443,9 +458,10 @@ class MistShell(Gtk.Application):
             app.launch([], None)
             if self.apps_popover is not None:
                 self.apps_popover.popdown()
-        except GLib.Error as exc:
+        except Exception as exc:
             if self.error_label is not None:
-                self.error_label.set_text(f"Could not open app: {exc.message}")
+                message = getattr(exc, "message", str(exc))
+                self.error_label.set_text(f"Could not open app: {message}")
 
     def _open_shortcut_help(self, _button: Gtk.Button) -> None:
         dialog = Gtk.Dialog(
