@@ -122,6 +122,32 @@ class SystemUtilityTests(unittest.TestCase):
         self.assertTrue(kwargs["check"])
         self.assertEqual(kwargs["timeout"], 4)
 
+    def test_multiple_keyboard_layouts_save_and_reconfigure_labwc(self):
+        layouts = [
+            self.services_module.KeyboardLayout("us", "English (US)"),
+            self.services_module.KeyboardLayout("gb", "English (UK)", "nodeadkeys"),
+        ]
+        with (
+            patch.object(self.services_module.shutil, "which", return_value="/usr/bin/labwc"),
+            patch.object(self.services_module, "save_layouts") as save,
+            patch.object(self.services_module.subprocess, "run") as run,
+        ):
+            self.services_module.SystemServices.set_keyboard_layouts(layouts)
+        save.assert_called_once_with(layouts)
+        self.assertEqual(run.call_args.args[0], ["/usr/bin/labwc", "--reconfigure"])
+        self.assertTrue(run.call_args.kwargs["check"])
+
+    def test_keyboard_options_save_and_reconfigure_labwc(self):
+        with (
+            patch.object(self.services_module.shutil, "which", return_value="/usr/bin/labwc"),
+            patch.object(self.services_module, "save_keyboard_options") as save,
+            patch.object(self.services_module.subprocess, "run") as run,
+        ):
+            self.services_module.SystemServices.set_keyboard_options(["grp:alt_shift_toggle"])
+        save.assert_called_once_with(["grp:alt_shift_toggle"])
+        self.assertEqual(run.call_args.args[0], ["/usr/bin/labwc", "--reconfigure"])
+        self.assertTrue(run.call_args.kwargs["check"])
+
     def test_touchpad_settings_save_and_reconfigure_labwc_without_a_shell(self):
         settings = self.services_module.TouchpadSettings(tap=True, natural_scroll=False)
         with (

@@ -140,13 +140,13 @@ def _config_home(config_home: Path | None = None) -> Path:
     return Path(configured) if configured else Path.home() / ".config"
 
 
-def current_layout(config_home: Path | None = None) -> tuple[str, str]:
-    """Return the configured layout and variant, defaulting to US with no variant."""
+def current_layouts(config_home: Path | None = None) -> list[KeyboardLayout]:
+    """Return all configured layout/variant groups, defaulting to US."""
     environment_file = _config_home(config_home) / "labwc" / "environment"
     try:
         lines = environment_file.read_text(encoding="utf-8").splitlines()
     except FileNotFoundError:
-        return "us", ""
+        return [KeyboardLayout("us", "us")]
     except (OSError, UnicodeError) as exc:
         raise KeyboardLayoutError(f"Could not read labwc environment settings: {exc}") from exc
 
@@ -155,10 +155,20 @@ def current_layout(config_home: Path | None = None) -> tuple[str, str]:
         match = _ASSIGNMENT.match(line)
         if match and match.group(1) in values:
             values[match.group(1)] = line.split("=", 1)[1].strip()
-    return (
-        values["XKB_DEFAULT_LAYOUT"].split(",", 1)[0],
-        values["XKB_DEFAULT_VARIANT"].split(",", 1)[0],
-    )
+    codes = values["XKB_DEFAULT_LAYOUT"].split(",")
+    variants = values["XKB_DEFAULT_VARIANT"].split(",")
+    layouts = [
+        KeyboardLayout(code.strip(), code.strip(), variants[index].strip() if index < len(variants) else "")
+        for index, code in enumerate(codes)
+        if code.strip()
+    ]
+    return layouts or [KeyboardLayout("us", "us")]
+
+
+def current_layout(config_home: Path | None = None) -> tuple[str, str]:
+    """Return the first configured layout/variant for single-layout callers."""
+    layout = current_layouts(config_home)[0]
+    return layout.code, layout.variant
 
 
 def current_keyboard_model(config_home: Path | None = None) -> str:
@@ -197,20 +207,32 @@ def current_options(config_home: Path | None = None) -> list[str]:
     return [option for value in values[-1:] for option in value.split(",") if option]
 
 
-def save_layout(
-    layout: str,
+def save_layouts(
+    layouts: list[KeyboardLayout],
     config_home: Path | None = None,
     rules_file: Path = _RULES_FILE,
-    variant: str = "",
     options: list[str] | None = None,
     model: str | None = None,
 ) -> None:
-    """Persist known layout, variant, options, and optional keyboard model."""
+    """Persist multiple installed layout/variant groups and optional XKB settings."""
     choices = available_layout_choices(rules_file)
-    if not isinstance(layout, str) or not isinstance(variant, str):
-        raise ValueError("Choose a keyboard layout from the installed list")
-    if not any(choice.code == layout and choice.variant == variant for choice in choices):
-        raise ValueError("Choose a keyboard layout and variant from the installed list")
+    if (
+        not isinstance(layouts, list)
+        or not layouts
+        or any(
+            not isinstance(layout, KeyboardLayout)
+            or not isinstance(layout.code, str)
+            or not isinstance(layout.variant, str)
+            for layout in layouts
+        )
+    ):
+        raise ValueError("Choose at least one keyboard layout from the installed list")
+    pairs = [(layout.code, layout.variant) for layout in layouts]
+    if len(set(pairs)) != len(pairs) or any(
+        not any(choice.code == code and choice.variant == variant for choice in choices)
+        for code, variant in pairs
+    ):
+        raise ValueError("Choose distinct keyboard layouts and variants from the installed list")
     if options is not None:
         if not isinstance(options, list) or any(not isinstance(option, str) for option in options):
             raise ValueError("Choose keyboard options from the installed list")
@@ -232,9 +254,11 @@ def save_layout(
             original = environment_file.read_text(encoding="utf-8")
         except FileNotFoundError:
             original = ""
+        layout_value = ",".join(layout.code for layout in layouts)
+        variant_parts = [layout.variant for layout in layouts]
         assignments: dict[str, str | None] = {
-            "XKB_DEFAULT_LAYOUT": layout,
-            "XKB_DEFAULT_VARIANT": variant,
+            "XKB_DEFAULT_LAYOUT": layout_value,
+            "XKB_DEFAULT_VARIANT": ",".join(variant_parts) if any(variant_parts) else "",
             "XKB_DEFAULT_OPTIONS": None if options is None else ",".join(options),
             "XKB_DEFAULT_MODEL": model,
         }
@@ -285,6 +309,33 @@ def save_layout(
         raise KeyboardLayoutError(f"Could not save keyboard layout: {exc}") from exc
 
 
+def save_layout(
+    layout: str,
+    config_home: Path | None = None,
+    rules_file: Path = _RULES_FILE,
+    variant: str = "",
+    options: list[str] | None = None,
+    model: str | None = None,
+) -> None:
+    """Persist a single layout while retaining the established service API."""
+    save_layouts(
+        [KeyboardLayout(layout, layout, variant)],
+        config_home,
+        rules_file,
+        options=options,
+        model=model,
+    )
+
+
+def save_keyboard_options(
+    options: list[str],
+    config_home: Path | None = None,
+    rules_file: Path = _RULES_FILE,
+) -> None:
+    """Save XKB options without collapsing configured layout groups or model."""
+    save_layouts(current_layouts(config_home), config_home, rules_file, options=options)
+
+
 def save_keyboard_model(
     model: str,
     config_home: Path | None = None,
@@ -293,5 +344,5 @@ def save_keyboard_model(
     """Save a known keyboard model without changing the user's layout or options."""
     if not isinstance(model, str) or model not in {choice.code for choice in available_models(rules_file)}:
         raise ValueError("Choose a keyboard model from the installed list")
-    layout, variant = current_layout(config_home)
-    save_layout(layout, config_home, rules_file, variant=variant, model=model)
+    layouts = current_layouts(config_home)
+    save_layouts(layouts, config_home, rules_file, model=model)

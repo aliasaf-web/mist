@@ -9,17 +9,21 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 from mist_shell.keyboard import (
+    KeyboardLayout,
     KeyboardLayoutError,
-    available_models,
     available_layout_choices,
-    available_options,
     available_layouts,
+    available_models,
+    available_options,
     available_variants,
     current_keyboard_model,
     current_layout,
+    current_layouts,
     current_options,
     save_keyboard_model,
+    save_keyboard_options,
     save_layout,
+    save_layouts,
 )
 
 
@@ -144,6 +148,73 @@ class KeyboardLayoutTests(unittest.TestCase):
             self.assertEqual(current_keyboard_model(config_home), "pc104")
             self.assertEqual(current_layout(config_home), ("gb", "nodeadkeys"))
             self.assertEqual(current_options(config_home), ["grp:alt_shift_toggle"])
+
+    def test_reads_multiple_configured_layout_groups_and_variants(self):
+        with tempfile.TemporaryDirectory() as directory:
+            config_home = Path(directory)
+            environment = config_home / "labwc/environment"
+            environment.parent.mkdir()
+            environment.write_text(
+                "XKB_DEFAULT_LAYOUT=us,gb\nXKB_DEFAULT_VARIANT=dvorak,nodeadkeys\n",
+                encoding="utf-8",
+            )
+            self.assertEqual(
+                [(layout.code, layout.variant) for layout in current_layouts(config_home)],
+                [("us", "dvorak"), ("gb", "nodeadkeys")],
+            )
+            self.assertEqual(current_layout(config_home), ("us", "dvorak"))
+
+    def test_saves_multiple_layouts_with_an_empty_variant_slot(self):
+        with tempfile.TemporaryDirectory() as directory:
+            config_home = Path(directory)
+            rules = config_home / "evdev.lst"
+            rules.write_text(RULES, encoding="utf-8")
+            save_layouts(
+                [KeyboardLayout("us", "English (US)"), KeyboardLayout("gb", "English (UK)", "nodeadkeys")],
+                config_home,
+                rules,
+            )
+            environment = config_home / "labwc/environment"
+            text = environment.read_text(encoding="utf-8")
+            self.assertIn("XKB_DEFAULT_LAYOUT=us,gb", text)
+            self.assertIn("XKB_DEFAULT_VARIANT=,nodeadkeys", text)
+            self.assertEqual(
+                [(layout.code, layout.variant) for layout in current_layouts(config_home)],
+                [("us", ""), ("gb", "nodeadkeys")],
+            )
+
+    def test_saving_options_and_model_preserves_multiple_layouts(self):
+        with tempfile.TemporaryDirectory() as directory:
+            config_home = Path(directory)
+            rules = config_home / "evdev.lst"
+            rules.write_text(RULES, encoding="utf-8")
+            environment = config_home / "labwc/environment"
+            environment.parent.mkdir()
+            environment.write_text(
+                "XKB_DEFAULT_LAYOUT=us,gb\nXKB_DEFAULT_VARIANT=,nodeadkeys\n"
+                "XKB_DEFAULT_MODEL=pc105\nLANG=C.UTF-8\n",
+                encoding="utf-8",
+            )
+            save_keyboard_options(["grp:alt_shift_toggle"], config_home, rules)
+            save_keyboard_model("pc104", config_home, rules)
+            text = environment.read_text(encoding="utf-8")
+            self.assertIn("XKB_DEFAULT_LAYOUT=us,gb", text)
+            self.assertIn("XKB_DEFAULT_VARIANT=,nodeadkeys", text)
+            self.assertIn("XKB_DEFAULT_OPTIONS=grp:alt_shift_toggle", text)
+            self.assertIn("XKB_DEFAULT_MODEL=pc104", text)
+
+    def test_rejects_empty_duplicate_or_unknown_multiple_layouts(self):
+        with tempfile.TemporaryDirectory() as directory:
+            config_home = Path(directory)
+            rules = config_home / "evdev.lst"
+            rules.write_text(RULES, encoding="utf-8")
+            for layouts in (
+                [],
+                [KeyboardLayout("us", "US"), KeyboardLayout("us", "US")],
+                [KeyboardLayout("unknown", "Unknown")],
+            ):
+                with self.subTest(layouts=layouts), self.assertRaises(ValueError):
+                    save_layouts(layouts, config_home, rules)
 
     def test_saves_and_clears_a_variant_explicitly(self):
         with tempfile.TemporaryDirectory() as directory:

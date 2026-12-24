@@ -304,9 +304,10 @@ class SessionPackagingTests(unittest.TestCase):
         self.assertIn("available_models()", shell)
         self.assertIn("current_keyboard_model()", shell)
         self.assertIn("self.services.set_keyboard_model(model.code)", shell)
-        self.assertIn("self.services.set_keyboard_layout(layout.code, layout.variant)", shell)
+        self.assertIn("self.services.set_keyboard_layouts(layouts)", shell)
+        self.assertIn("current_layouts()", shell)
         self.assertIn("available_options()", shell)
-        self.assertIn("self.services.set_keyboard_layout(layout, variant, options)", shell)
+        self.assertIn("self.services.set_keyboard_options(options)", shell)
         self.assertIn('"$REPO_ROOT/src/mist_shell/keyboard.py" /usr/lib/mist/mist_shell/keyboard.py', (ROOT / "install.sh").read_text())
 
     def test_quick_panel_exposes_nonblocking_cached_update_status(self):

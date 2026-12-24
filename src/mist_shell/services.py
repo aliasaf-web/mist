@@ -11,7 +11,14 @@ from dataclasses import dataclass
 from typing import Any
 
 from mist_shell.input_settings import InputSettingsError, TouchpadSettings, save_touchpad_settings
-from mist_shell.keyboard import KeyboardLayoutError, save_keyboard_model, save_layout
+from mist_shell.keyboard import (
+    KeyboardLayout,
+    KeyboardLayoutError,
+    save_keyboard_model,
+    save_keyboard_options,
+    save_layout,
+    save_layouts,
+)
 
 import gi
 
@@ -175,6 +182,28 @@ class SystemServices:
             raise ServiceUnavailable("labwc is not installed")
         try:
             save_layout(layout, variant=variant, options=options)
+        except (KeyboardLayoutError, ValueError) as exc:
+            raise ServiceUnavailable(str(exc)) from exc
+        SystemServices._reconfigure_labwc(binary)
+
+    @staticmethod
+    def set_keyboard_layouts(layouts: list[KeyboardLayout]) -> None:
+        binary = shutil.which("labwc")
+        if not binary:
+            raise ServiceUnavailable("labwc is not installed")
+        try:
+            save_layouts(layouts)
+        except (KeyboardLayoutError, ValueError) as exc:
+            raise ServiceUnavailable(str(exc)) from exc
+        SystemServices._reconfigure_labwc(binary)
+
+    @staticmethod
+    def set_keyboard_options(options: list[str]) -> None:
+        binary = shutil.which("labwc")
+        if not binary:
+            raise ServiceUnavailable("labwc is not installed")
+        try:
+            save_keyboard_options(options)
         except (KeyboardLayoutError, ValueError) as exc:
             raise ServiceUnavailable(str(exc)) from exc
         SystemServices._reconfigure_labwc(binary)

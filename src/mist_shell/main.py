@@ -42,12 +42,12 @@ from mist_shell.keyboard import (
     KeyboardLayout,
     KeyboardLayoutError,
     KeyboardModel,
-    available_models,
-    current_keyboard_model,
     KeyboardOption,
     available_layout_choices,
+    available_models,
     available_options,
-    current_layout,
+    current_keyboard_model,
+    current_layouts,
     current_options,
 )
 from mist_shell.network import EthernetInterface, NetworkError, NetworkManagerController, WifiNetwork
@@ -107,6 +107,7 @@ class MistShell(Gtk.Application):
         self.keyboard_search: Gtk.SearchEntry | None = None
         self.keyboard_list: Gtk.ListBox | None = None
         self.keyboard_layout_rows: dict[Gtk.ListBoxRow, KeyboardLayout] = {}
+        self.keyboard_layout_toggles: dict[Gtk.ListBoxRow, Gtk.CheckButton] = {}
         self.keyboard_options_dialog: Gtk.Dialog | None = None
         self.keyboard_options_search: Gtk.SearchEntry | None = None
         self.keyboard_options_rows: dict[Gtk.ListBoxRow, tuple[KeyboardOption, Gtk.CheckButton]] = {}
@@ -975,7 +976,7 @@ class MistShell(Gtk.Application):
             return
         try:
             layouts = available_layout_choices()
-            selected_layout = current_layout()
+            selected_layouts = {(layout.code, layout.variant) for layout in current_layouts()}
         except KeyboardLayoutError as exc:
             if self.error_label is not None:
                 self.error_label.set_text(str(exc))
@@ -990,7 +991,9 @@ class MistShell(Gtk.Application):
         content.set_margin_bottom(16)
         content.set_margin_start(16)
         content.set_margin_end(16)
-        note = Gtk.Label(label="Select a layout or variant. Mist asks labwc to reload the keyboard configuration.")
+        note = Gtk.Label(
+            label="Select one or more layouts or variants. Choose a group-switch option in Keyboard options to switch between them."
+        )
         note.set_wrap(True)
         note.set_xalign(0)
         note.add_css_class("muted")
@@ -1000,27 +1003,24 @@ class MistShell(Gtk.Application):
         search.set_placeholder_text("Search layouts")
         content.append(search)
         layout_list = Gtk.ListBox()
-        layout_list.set_selection_mode(Gtk.SelectionMode.SINGLE)
+        layout_list.set_selection_mode(Gtk.SelectionMode.NONE)
         self.keyboard_layout_rows = {}
-        selected_row: Gtk.ListBoxRow | None = None
+        self.keyboard_layout_toggles = {}
         for layout in layouts:
             row = Gtk.ListBoxRow()
-            row.set_activatable(True)
-            row.set_selectable(True)
+            row.set_activatable(False)
+            row.set_selectable(False)
             variant_suffix = f", {layout.variant}" if layout.variant else ""
-            label = Gtk.Label(label=f"{layout.name} ({layout.code}{variant_suffix})")
-            label.set_xalign(0)
-            label.set_margin_top(6)
-            label.set_margin_bottom(6)
-            label.set_margin_start(8)
-            label.set_margin_end(8)
-            row.set_child(label)
+            toggle = Gtk.CheckButton(label=f"{layout.name} ({layout.code}{variant_suffix})")
+            toggle.set_active((layout.code, layout.variant) in selected_layouts)
+            toggle.set_margin_top(4)
+            toggle.set_margin_bottom(4)
+            toggle.set_margin_start(8)
+            toggle.set_margin_end(8)
+            row.set_child(toggle)
             layout_list.append(row)
             self.keyboard_layout_rows[row] = layout
-            if (layout.code, layout.variant) == selected_layout:
-                selected_row = row
-        if selected_row is not None:
-            layout_list.select_row(selected_row)
+            self.keyboard_layout_toggles[row] = toggle
         search.connect("search-changed", self._filter_keyboard_layouts)
         self.keyboard_search = search
         self.keyboard_list = layout_list
@@ -1052,18 +1052,21 @@ class MistShell(Gtk.Application):
         return GLib.SOURCE_REMOVE
 
     def _keyboard_layout_response(self, dialog: Gtk.Dialog, response: int) -> None:
-        selected = self.keyboard_list.get_selected_row() if self.keyboard_list is not None else None
-        layout = self.keyboard_layout_rows.get(selected) if selected is not None else None
+        layouts = [
+            layout
+            for row, layout in self.keyboard_layout_rows.items()
+            if self.keyboard_layout_toggles[row].get_active()
+        ]
         dialog.close()
         if response != Gtk.ResponseType.ACCEPT:
             return
-        if layout is None:
+        if not layouts:
             if self.error_label is not None:
-                self.error_label.set_text("Select a keyboard layout first.")
+                self.error_label.set_text("Select at least one keyboard layout.")
             return
         self._run_action(
-            lambda: self.services.set_keyboard_layout(layout.code, layout.variant),
-            success_message=f"Keyboard layout set to {layout.name}.",
+            lambda: self.services.set_keyboard_layouts(layouts),
+            success_message=f"{len(layouts)} keyboard layout(s) saved.",
         )
 
     def _keyboard_layout_closed(self, _dialog: Gtk.Dialog) -> bool:
@@ -1071,6 +1074,7 @@ class MistShell(Gtk.Application):
         self.keyboard_search = None
         self.keyboard_list = None
         self.keyboard_layout_rows = {}
+        self.keyboard_layout_toggles = {}
         return False
 
     def _open_keyboard_model_dialog(self, _button: Gtk.Button) -> None:
@@ -1182,6 +1186,7 @@ class MistShell(Gtk.Application):
         try:
             options = available_options()
             selected_options = set(current_options())
+            configured_layouts = current_layouts()
         except KeyboardLayoutError as exc:
             if self.error_label is not None:
                 self.error_label.set_text(str(exc))
@@ -1203,6 +1208,14 @@ class MistShell(Gtk.Application):
         note.set_xalign(0)
         note.add_css_class("muted")
         content.append(note)
+        if len(configured_layouts) > 1:
+            switch_note = Gtk.Label(
+                label="Multiple layouts are configured. Select a group-switch option below to change between them."
+            )
+            switch_note.set_wrap(True)
+            switch_note.set_xalign(0)
+            switch_note.add_css_class("muted")
+            content.append(switch_note)
 
         search = Gtk.SearchEntry()
         search.set_placeholder_text("Search keyboard options")
@@ -1257,14 +1270,8 @@ class MistShell(Gtk.Application):
         dialog.close()
         if response != Gtk.ResponseType.ACCEPT:
             return
-        try:
-            layout, variant = current_layout()
-        except KeyboardLayoutError as exc:
-            if self.error_label is not None:
-                self.error_label.set_text(str(exc))
-            return
         self._run_action(
-            lambda: self.services.set_keyboard_layout(layout, variant, options),
+            lambda: self.services.set_keyboard_options(options),
             success_message="Keyboard options saved.",
         )
 
