@@ -139,6 +139,8 @@ class MistShell(Gtk.Application):
     def do_activate(self) -> None:
         if self.panel is not None:
             self.panel.present()
+            if self.apps_popover is not None:
+                self.apps_popover.popup()
             return
 
         self._load_styles()
@@ -502,6 +504,7 @@ class MistShell(Gtk.Application):
         content.append(note)
 
         shortcuts = (
+            ("Super+Space", "Open the Apps launcher"),
             ("Super+1–4", "Switch to workspace 1–4"),
             ("Super+Shift+1–4", "Move the focused window to workspace 1–4"),
             ("Super+L", "Lock the session"),

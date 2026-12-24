@@ -7,6 +7,7 @@
     <keybind key="W-2"><action name="GoToDesktop" to="2" /></keybind>
     <keybind key="W-3"><action name="GoToDesktop" to="3" /></keybind>
     <keybind key="W-4"><action name="GoToDesktop" to="4" /></keybind>
+    <keybind key="W-space"><action name="Execute" command="mist-shell" /></keybind>
     <keybind key="W-S-1"><action name="SendToDesktop" to="1" /></keybind>
     <keybind key="W-S-2"><action name="SendToDesktop" to="2" /></keybind>
     <keybind key="W-S-3"><action name="SendToDesktop" to="3" /></keybind>

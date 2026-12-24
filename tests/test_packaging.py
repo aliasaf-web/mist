@@ -177,13 +177,14 @@ class SessionPackagingTests(unittest.TestCase):
         root = ET.parse(ROOT / "packaging/labwc/rc.xml").getroot()
         self.assertEqual(root.find("desktops").get("number"), "4")
         keys = {node.get("key") for node in root.findall("./keyboard/keybind")}
-        self.assertTrue({"W-1", "W-2", "W-3", "W-4", "W-S-1", "W-S-2", "W-S-3", "W-S-4"} <= keys)
+        self.assertTrue({"W-1", "W-2", "W-3", "W-4", "W-S-1", "W-S-2", "W-S-3", "W-S-4", "W-space"} <= keys)
         self.assertIsNotNone(root.find("./keyboard/default"))
         commands = {node.get("key"): node.find("action").get("command") for node in root.findall("./keyboard/keybind") if node.find("action") is not None and node.find("action").get("name") == "Execute"}
         self.assertIn("wpctl set-volume", commands["XF86AudioRaiseVolume"])
         self.assertIn("wpctl set-mute", commands["XF86AudioMicMute"])
         self.assertEqual(commands["XF86MonBrightnessDown"], "mist-brightness down")
         self.assertEqual(commands["W-A-s"], "orca --replace")
+        self.assertEqual(commands["W-space"], "mist-shell")
         self.assertEqual(commands["W-l"], "swaylock -f")
 
     def test_pam_sets_wayland_type_before_greetd_session_modules(self):
@@ -248,6 +249,7 @@ class SessionPackagingTests(unittest.TestCase):
         self.assertIn("button:focus", stylesheet)
         self.assertIn("outline-color: #f4c95d", stylesheet)
         self.assertIn('popover.connect("notify::visible", self._apps_popover_visibility_changed)', shell)
+        self.assertIn("self.apps_popover.popup()", shell)
         self.assertIn("self.apps_search.grab_focus()", shell)
         self.assertIn("matches_application(search_text, query)", shell)
         self.assertIn('self.apps_empty_label.set_text("No apps match your search.")', shell)
