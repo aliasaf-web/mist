@@ -74,11 +74,103 @@ class SessionPackagingTests(unittest.TestCase):
             self.assertIn("Mist session started", (log_dir / "session.log").read_text())
             self.assertIn("shell diagnostic", (log_dir / "session.log").read_text())
 
+    def test_session_restarts_mist_shell_once_after_unexpected_exit(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            temp = Path(temp_dir)
+            home = temp / "home"
+            fake_bin = temp / "bin"
+            fake_bin.mkdir()
+            count_file = temp / "shell-starts"
+            fake_shell = fake_bin / "mist-shell"
+            fake_shell.write_text(
+                "#!/bin/sh\n"
+                "count=0\n"
+                "[ ! -f \"$MIST_TEST_COUNT_FILE\" ] || count=$(cat \"$MIST_TEST_COUNT_FILE\")\n"
+                "count=$((count + 1))\n"
+                "printf '%s\\n' \"$count\" > \"$MIST_TEST_COUNT_FILE\"\n"
+                "printf 'shell attempt %s\\n' \"$count\"\n"
+                "[ \"$count\" -gt 1 ] && exit 0\n"
+                "exit 17\n"
+            )
+            fake_shell.chmod(0o755)
+            for helper in ("mako", "swayidle", "lxqt-policykit-agent"):
+                helper_path = fake_bin / helper
+                helper_path.write_text("#!/bin/sh\nexit 0\n")
+                helper_path.chmod(0o755)
+
+            env = {
+                **os.environ,
+                "HOME": str(home),
+                "XDG_STATE_HOME": str(temp / "state"),
+                "MIST_TEST_COUNT_FILE": str(count_file),
+                "PATH": f"{fake_bin}:/usr/bin:/bin",
+            }
+            result = subprocess.run(
+                ["sh", str(ROOT / "bin/mist-session")],
+                check=False,
+                capture_output=True,
+                text=True,
+                env=env,
+                timeout=10,
+            )
+
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(count_file.read_text().strip(), "2")
+            log = (temp / "state/mist/session.log").read_text()
+            self.assertIn("restarting once after a short delay", log)
+            self.assertIn("shell attempt 1", log)
+            self.assertIn("shell attempt 2", log)
+
+    def test_session_ends_after_the_single_shell_restart_also_fails(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            temp = Path(temp_dir)
+            fake_bin = temp / "bin"
+            fake_bin.mkdir()
+            count_file = temp / "shell-starts"
+            fake_shell = fake_bin / "mist-shell"
+            fake_shell.write_text(
+                "#!/bin/sh\n"
+                "count=0\n"
+                "[ ! -f \"$MIST_TEST_COUNT_FILE\" ] || count=$(cat \"$MIST_TEST_COUNT_FILE\")\n"
+                "count=$((count + 1))\n"
+                "printf '%s\\n' \"$count\" > \"$MIST_TEST_COUNT_FILE\"\n"
+                "exit 23\n"
+            )
+            fake_shell.chmod(0o755)
+            for helper in ("mako", "swayidle", "lxqt-policykit-agent"):
+                helper_path = fake_bin / helper
+                helper_path.write_text("#!/bin/sh\nexit 0\n")
+                helper_path.chmod(0o755)
+
+            env = {
+                **os.environ,
+                "HOME": str(temp / "home"),
+                "XDG_STATE_HOME": str(temp / "state"),
+                "MIST_TEST_COUNT_FILE": str(count_file),
+                "PATH": f"{fake_bin}:/usr/bin:/bin",
+            }
+            result = subprocess.run(
+                ["sh", str(ROOT / "bin/mist-session")],
+                check=False,
+                capture_output=True,
+                text=True,
+                env=env,
+                timeout=10,
+            )
+
+            self.assertEqual(result.returncode, 23)
+            self.assertEqual(count_file.read_text().strip(), "2")
+            log = (temp / "state/mist/session.log").read_text()
+            self.assertIn("restarting once after a short delay", log)
+            self.assertIn("ending the session", log)
+
     def test_session_logs_missing_lock_notification_and_authorization_helpers(self):
         session = (ROOT / "bin/mist-session").read_text()
         self.assertIn("Warning: no PolicyKit agent", session)
         self.assertIn("Warning: Mako is not installed", session)
         self.assertIn("Warning: swayidle or swaylock is missing", session)
+        self.assertIn("trap 'exit 143' TERM", session)
+        self.assertIn("after its one restart", session)
         self.assertIn('exec >>"$SESSION_LOG" 2>&1', session)
 
     def test_labwc_workspace_config_has_four_desktops_and_shortcuts(self):

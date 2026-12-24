@@ -68,11 +68,33 @@ cleanup() {
         fi
     done
 }
-trap cleanup EXIT HUP INT TERM
+trap cleanup EXIT
+trap 'exit 129' HUP
+trap 'exit 130' INT
+trap 'exit 143' TERM
 
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
-if command -v mist-shell >/dev/null 2>&1; then
-    mist-shell
+run_mist_shell() {
+    if command -v mist-shell >/dev/null 2>&1; then
+        mist-shell
+    else
+        "$ROOT/bin/mist-shell"
+    fi
+}
+
+# Recover once from an unexpected shell crash without creating an unbounded
+# restart loop. A normal exit still ends the session as expected.
+if run_mist_shell; then
+    exit 0
 else
-    "$ROOT/bin/mist-shell"
+    shell_status=$?
 fi
+printf 'Warning: Mist shell exited with status %s; restarting once after a short delay.\n' "$shell_status" >&2
+sleep 1
+if run_mist_shell; then
+    exit 0
+else
+    shell_status=$?
+fi
+printf 'Error: Mist shell exited with status %s after its one restart; ending the session.\n' "$shell_status" >&2
+exit "$shell_status"
