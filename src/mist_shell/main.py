@@ -992,7 +992,10 @@ class MistShell(Gtk.Application):
         content.set_margin_start(16)
         content.set_margin_end(16)
         note = Gtk.Label(
-            label="Select one or more layouts or variants. Choose a group-switch option in Keyboard options to switch between them."
+            label=(
+                "Select one or more layouts or variants. Choose a group-switch option in "
+                "Keyboard options to switch between them."
+            )
         )
         note.set_wrap(True)
         note.set_xalign(0)
@@ -1210,7 +1213,10 @@ class MistShell(Gtk.Application):
         content.append(note)
         if len(configured_layouts) > 1:
             switch_note = Gtk.Label(
-                label="Multiple layouts are configured. Select a group-switch option below to change between them."
+                label=(
+                    "Multiple layouts are configured. Select a group-switch option below "
+                    "to change between them."
+                )
             )
             switch_note.set_wrap(True)
             switch_note.set_xalign(0)

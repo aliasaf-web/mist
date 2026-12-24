@@ -158,7 +158,11 @@ def current_layouts(config_home: Path | None = None) -> list[KeyboardLayout]:
     codes = values["XKB_DEFAULT_LAYOUT"].split(",")
     variants = values["XKB_DEFAULT_VARIANT"].split(",")
     layouts = [
-        KeyboardLayout(code.strip(), code.strip(), variants[index].strip() if index < len(variants) else "")
+        KeyboardLayout(
+            code.strip(),
+            code.strip(),
+            variants[index].strip() if index < len(variants) else "",
+        )
         for index, code in enumerate(codes)
         if code.strip()
     ]

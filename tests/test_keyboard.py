@@ -170,7 +170,10 @@ class KeyboardLayoutTests(unittest.TestCase):
             rules = config_home / "evdev.lst"
             rules.write_text(RULES, encoding="utf-8")
             save_layouts(
-                [KeyboardLayout("us", "English (US)"), KeyboardLayout("gb", "English (UK)", "nodeadkeys")],
+                [
+                    KeyboardLayout("us", "English (US)"),
+                    KeyboardLayout("gb", "English (UK)", "nodeadkeys"),
+                ],
                 config_home,
                 rules,
             )
