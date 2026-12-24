@@ -36,6 +36,9 @@ fi
 [ ! -L /etc/greetd ] || fail "Refusing to write through a symlinked /etc/greetd directory."
 for path in /etc/greetd/config.toml /etc/greetd/mist-wayland.pam_env.conf /etc/pam.d/mist-wayland; do
     [ ! -L "$path" ] || fail "Refusing to replace a symlinked system config: $path"
+    if [ -e "$path" ] && [ ! -f "$path" ]; then
+        fail "Expected an existing system config to be a regular file: $path"
+    fi
 done
 
 HOME_DIR=$(getent passwd "$TARGET_USER" | cut -d: -f6)
