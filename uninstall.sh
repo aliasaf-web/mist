@@ -206,6 +206,8 @@ rm -f \
     /usr/bin/mist-uninstall \
     /usr/share/wayland-sessions/mist.desktop \
     /usr/lib/mist/mist_shell/__init__.py \
+    /usr/lib/mist/mist_shell/applications.py \
+    /usr/lib/mist/mist_shell/input_settings.py \
     /usr/lib/mist/mist_shell/main.py \
     /usr/lib/mist/mist_shell/network.py \
     /usr/lib/mist/mist_shell/preferences.py \

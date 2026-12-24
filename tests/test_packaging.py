@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import re
 import subprocess
 import tempfile
 import tomllib
@@ -215,6 +216,12 @@ class SessionPackagingTests(unittest.TestCase):
         self.assertIn("Run interactively or pass --yes", uninstaller)
         self.assertIn("Debian packages were left installed", uninstaller)
         self.assertNotIn("apt-get remove", uninstaller)
+        for match in re.finditer(
+            r'"\$REPO_ROOT/src/mist_shell/([^\"]+)"\s+(/usr/lib/mist/mist_shell/[^\s]+)',
+            installer,
+        ):
+            with self.subTest(module=match.group(1)):
+                self.assertIn(match.group(2), uninstaller)
 
     def test_compatibility_report_launcher_is_executable(self):
         self.assertTrue(os.access(ROOT / "bin/mist-doctor", os.X_OK))
