@@ -741,6 +741,11 @@ class MistShell(Gtk.Application):
         updates_button.add_css_class("small-button")
         updates_button.connect("clicked", self._confirm_system_updates)
         row.append(updates_button)
+        log_button = Gtk.Button(label="View session log")
+        log_button.set_tooltip_text("Open recent private Mist startup and service messages")
+        log_button.add_css_class("small-button")
+        log_button.connect("clicked", self._open_session_log)
+        row.append(log_button)
         parent.append(row)
 
     def _confirm_system_updates(self, _button: Gtk.Button) -> None:
@@ -777,6 +782,13 @@ class MistShell(Gtk.Application):
         except (ServiceUnavailable, OSError) as exc:
             if self.error_label is not None:
                 self.error_label.set_text(f"Could not open system updates: {exc}")
+
+    def _open_session_log(self, _button: Gtk.Button) -> None:
+        try:
+            self.services.open_session_log()
+        except (ServiceUnavailable, OSError) as exc:
+            if self.error_label is not None:
+                self.error_label.set_text(f"Could not open session log: {exc}")
 
     def _open_keyboard_layout_dialog(self, _button: Gtk.Button) -> None:
         if self.keyboard_dialog is not None:

@@ -215,6 +215,35 @@ class SystemUtilityTests(unittest.TestCase):
         self.assertEqual(paths, ["/org/bluez/hci0", "/org/bluez/hci1"])
         self.assertTrue(all(call.args[-1].unpack() is False for call in set_property.call_args_list))
 
+    def test_session_log_viewer_opens_only_the_current_users_private_log(self):
+        commands = {"foot": "/usr/bin/foot", "tail": "/usr/bin/tail"}
+        with (
+            patch.object(
+                self.services_module.shutil, "which", side_effect=lambda name, path=None: commands.get(name)
+            ),
+            patch.object(self.services_module.os.path, "isfile", return_value=True),
+            patch.dict(self.services_module.os.environ, {"XDG_STATE_HOME": "/tmp/mist-state"}),
+            patch.object(self.services_module.subprocess, "Popen") as popen,
+        ):
+            self.services_module.SystemServices.open_session_log()
+        args, kwargs = popen.call_args
+        self.assertEqual(
+            args[0],
+            ["/usr/bin/foot", "-e", "/usr/bin/tail", "-n", "200", "--", "/tmp/mist-state/mist/session.log"],
+        )
+        self.assertFalse(kwargs.get("shell", False))
+        self.assertTrue(kwargs["start_new_session"])
+
+    def test_session_log_viewer_reports_missing_log(self):
+        with (
+            patch.object(self.services_module.shutil, "which", return_value="/usr/bin/tool"),
+            patch.object(self.services_module.os.path, "isfile", return_value=False),
+            patch.object(self.services_module.subprocess, "Popen") as popen,
+        ):
+            with self.assertRaisesRegex(self.services_module.ServiceUnavailable, "No Mist session log"):
+                self.services_module.SystemServices.open_session_log()
+        popen.assert_not_called()
+
     def test_system_updates_open_an_explicit_interactive_terminal_flow(self):
         def find_command(command, path=None):
             return {"foot": "/usr/bin/foot", "sudo": "/usr/bin/sudo"}.get(command)

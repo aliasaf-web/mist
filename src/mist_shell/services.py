@@ -251,6 +251,31 @@ class SystemServices:
             raise ServiceUnavailable(str(exc)) from exc
 
     @staticmethod
+    def open_session_log() -> None:
+        """Open the current user's private Mist session log read-only."""
+        foot = shutil.which("foot", path="/usr/bin:/bin")
+        tail = shutil.which("tail", path="/usr/bin:/bin")
+        if not foot or not tail:
+            raise ServiceUnavailable("The terminal or log viewer is not installed")
+        state_home = os.environ.get("XDG_STATE_HOME", "")
+        if not state_home or not os.path.isabs(state_home):
+            state_home = os.path.join(os.path.expanduser("~"), ".local", "state")
+        log_path = os.path.join(state_home, "mist", "session.log")
+        if not os.path.isfile(log_path):
+            raise ServiceUnavailable("No Mist session log exists yet")
+        try:
+            subprocess.Popen(
+                [foot, "-e", tail, "-n", "200", "--", log_path],
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                start_new_session=True,
+                env={**os.environ, "PATH": "/usr/bin:/bin"},
+            )
+        except (OSError, subprocess.SubprocessError) as exc:
+            raise ServiceUnavailable(str(exc)) from exc
+
+    @staticmethod
     def open_updates_terminal() -> None:
         """Open an interactive Debian update flow; apt still asks before upgrading."""
         binary = shutil.which("foot", path="/usr/bin:/bin")

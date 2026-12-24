@@ -239,6 +239,14 @@ class SessionPackagingTests(unittest.TestCase):
         self.assertIn("0 <= percent <= 150", services)
         self.assertIn('"@DEFAULT_AUDIO_SINK@"', services)
 
+    def test_session_log_has_a_quick_control_viewer(self):
+        shell = (ROOT / "src/mist_shell/main.py").read_text()
+        services = (ROOT / "src/mist_shell/services.py").read_text()
+        self.assertIn('Gtk.Button(label="View session log")', shell)
+        self.assertIn("self.services.open_session_log()", shell)
+        self.assertIn('"-n", "200", "--", log_path', services)
+        self.assertIn("`$XDG_STATE_HOME/mist/session.log`", (ROOT / "docs/MAINTENANCE.md").read_text())
+
     def test_microphone_mute_is_visible_and_reads_real_default_source(self):
         shell = (ROOT / "src/mist_shell/main.py").read_text()
         services = (ROOT / "src/mist_shell/services.py").read_text()
