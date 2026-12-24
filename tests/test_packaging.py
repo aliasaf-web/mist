@@ -211,6 +211,8 @@ class SessionPackagingTests(unittest.TestCase):
         self.assertIn("prior_default_target", installer)
         self.assertIn("video_group_added", installer)
         self.assertIn('if [ ! -e "$POLICY_RC" ] && [ ! -L "$POLICY_RC" ]; then', installer)
+        self.assertIn('if [ ! -L "$HOME_DIR/.config/mako" ]; then', installer)
+        self.assertIn("Keeping symlinked Mako config directory", installer)
         self.assertIn(
             'if [ ! -e "$HOME_DIR/.config/mako/config" ] && [ ! -L "$HOME_DIR/.config/mako/config" ]; then',
             installer,

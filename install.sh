@@ -58,9 +58,11 @@ if getent group video >/dev/null && ! id -nG "$TARGET_USER" | grep -qw video; th
     video_group_added=1
 fi
 mako_dir_created=0
-[ -d "$HOME_DIR/.config/mako" ] || mako_dir_created=1
 mako_config_created=0
-[ -e "$HOME_DIR/.config/mako/config" ] || [ -L "$HOME_DIR/.config/mako/config" ] || mako_config_created=1
+if [ ! -L "$HOME_DIR/.config/mako" ]; then
+    [ -d "$HOME_DIR/.config/mako" ] || mako_dir_created=1
+    [ -e "$HOME_DIR/.config/mako/config" ] || [ -L "$HOME_DIR/.config/mako/config" ] || mako_config_created=1
+fi
 labwc_rc_created=0
 if [ ! -L "$HOME_DIR/.config/labwc" ] && [ ! -e "$HOME_DIR/.config/labwc/rc.xml" ] && [ ! -L "$HOME_DIR/.config/labwc/rc.xml" ]; then
     labwc_rc_created=1
@@ -156,15 +158,20 @@ install -D -m 0644 "$REPO_ROOT/packaging/wayland-sessions/mist.desktop" \
     /usr/share/wayland-sessions/mist.desktop
 
 # Keep the user's existing Mako settings if they already have a config.
-if [ ! -d "$HOME_DIR/.config/mako" ]; then
-    install -d -o "$TARGET_USER" -g "$TARGET_GROUP" -m 0755 "$HOME_DIR/.config/mako"
-fi
-if [ ! -e "$HOME_DIR/.config/mako/config" ] && [ ! -L "$HOME_DIR/.config/mako/config" ]; then
-    install -o "$TARGET_USER" -g "$TARGET_GROUP" -m 0644 \
-        "$REPO_ROOT/config/mako/config" "$HOME_DIR/.config/mako/config"
-fi
-if [ "$mako_config_created" -eq 1 ]; then
-    mako_config_checksum=$(sha256sum "$HOME_DIR/.config/mako/config" | cut -d ' ' -f1)
+# Do not write through a symlinked directory managed by the user.
+if [ -L "$HOME_DIR/.config/mako" ]; then
+    printf 'Keeping symlinked Mako config directory: %s\n' "$HOME_DIR/.config/mako"
+else
+    if [ ! -d "$HOME_DIR/.config/mako" ]; then
+        install -d -o "$TARGET_USER" -g "$TARGET_GROUP" -m 0755 "$HOME_DIR/.config/mako"
+    fi
+    if [ ! -e "$HOME_DIR/.config/mako/config" ] && [ ! -L "$HOME_DIR/.config/mako/config" ]; then
+        install -o "$TARGET_USER" -g "$TARGET_GROUP" -m 0644 \
+            "$REPO_ROOT/config/mako/config" "$HOME_DIR/.config/mako/config"
+    fi
+    if [ "$mako_config_created" -eq 1 ]; then
+        mako_config_checksum=$(sha256sum "$HOME_DIR/.config/mako/config" | cut -d ' ' -f1)
+    fi
 fi
 
 # Debian's brightness-udev rules grant backlight access to the video group.
