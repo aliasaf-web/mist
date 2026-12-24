@@ -6,6 +6,7 @@ import argparse
 import json
 import os
 import platform
+import re
 import shutil
 from dataclasses import asdict, dataclass
 from pathlib import Path
@@ -35,6 +36,67 @@ def _os_release(root: Path) -> dict[str, str]:
         key, value = line.split("=", 1)
         values[key] = value.strip().strip('"').strip("'")
     return values
+
+
+def _deb822_source_stanzas(content: str) -> list[dict[str, str]]:
+    stanzas: list[dict[str, str]] = []
+    fields: dict[str, str] = {}
+    current_field = ""
+
+    def add_stanza() -> None:
+        if fields and fields.get("enabled", "yes").casefold() != "no":
+            stanzas.append(fields.copy())
+        fields.clear()
+
+    for line in content.splitlines():
+        if not line.strip():
+            add_stanza()
+            current_field = ""
+            continue
+        if line.lstrip().startswith("#"):
+            continue
+        if line[0].isspace() and current_field:
+            fields[current_field] += " " + line.strip()
+            continue
+        key, separator, value = line.partition(":")
+        if not separator:
+            current_field = ""
+            continue
+        current_field = key.strip().casefold()
+        fields[current_field] = value.strip()
+    add_stanza()
+    return stanzas
+
+
+def _has_active_security_source(root: Path) -> bool:
+    source_files = [root / "etc/apt/sources.list"]
+    source_dir = root / "etc/apt/sources.list.d"
+    try:
+        source_files.extend(
+            path for path in source_dir.iterdir()
+            if path.suffix.casefold() in {".list", ".sources"}
+        )
+    except OSError:
+        pass
+
+    security_pattern = re.compile(r"(?:security\.debian\.org|debian-security|\S*-security(?:\s|$))", re.I)
+    for path in source_files:
+        content = _read_text(path)
+        if path.suffix.casefold() == ".sources":
+            candidates = [
+                " ".join(stanza.get(field, "") for field in ("uris", "suites"))
+                for stanza in _deb822_source_stanzas(content)
+                if "deb" in stanza.get("types", "").casefold().split()
+            ]
+        else:
+            candidates = []
+            for line in content.splitlines():
+                active_line = line.split("#", 1)[0].strip()
+                if active_line.startswith("deb "):
+                    candidates.append(active_line)
+        if any(security_pattern.search(candidate) for candidate in candidates):
+            return True
+    return False
 
 
 def _sysfs_names(path: Path) -> list[str]:
@@ -143,7 +205,9 @@ def collect_report(
         env.get("XDG_SESSION_TYPE", "not set"),
     ))
 
-    mist_launchers = ("mist-shell", "mist-session", "mist-brightness", "mist-doctor")
+    mist_launchers = (
+        "mist-shell", "mist-session", "mist-brightness", "mist-doctor", "mist-uninstall"
+    )
     missing_launchers = [command for command in mist_launchers if shutil.which(command) is None]
     findings.append(Finding(
         "software", "Mist launchers", "PASS" if not missing_launchers else "WARN",
@@ -153,13 +217,29 @@ def collect_report(
 
     optional_commands = (
         "labwc", "greetd", "gtkgreet", "mako", "swayidle", "swaylock", "wpctl",
-        "brightnessctl", "blueman-manager", "wdisplays", "pavucontrol", "orca",
+        "brightnessctl", "blueman-manager", "wdisplays", "pavucontrol", "orca", "foot",
     )
     missing_commands = [command for command in optional_commands if shutil.which(command) is None]
     findings.append(Finding(
         "software", "Desktop helper commands", "PASS" if not missing_commands else "INFO",
         "All checked commands are available." if not missing_commands else
         "Not present in this environment: " + ", ".join(missing_commands) + ". Some are optional or hardware-dependent.",
+    ))
+
+    sudo_available = shutil.which("sudo") is not None
+    findings.append(Finding(
+        "software", "System update authorization", "INFO" if sudo_available else "WARN",
+        "sudo is present; verify that this user is authorized to use it."
+        if sudo_available else
+        "sudo is not installed; Mist's System updates control cannot run. Use an administrator-approved update method.",
+    ))
+
+    security_source = _has_active_security_source(root)
+    findings.append(Finding(
+        "software", "APT security repository", "INFO" if security_source else "WARN",
+        "An active source appears to include a Debian security suite; verify its release, signature settings, and freshness."
+        if security_source else
+        "No active Debian security suite was detected in APT source files; verify the target system's security update configuration.",
     ))
 
     findings.extend(_hardware_findings(root))

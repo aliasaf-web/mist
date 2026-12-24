@@ -52,6 +52,9 @@ class CompatibilityReportTests(unittest.TestCase):
         self.assertEqual(keyed[("session", "Wayland display")].status, "PASS")
         self.assertEqual(keyed[("session", "Session type")].status, "PASS")
         self.assertEqual(keyed[("software", "Mist launchers")].status, "PASS")
+        self.assertEqual(keyed[("software", "System update authorization")].status, "INFO")
+        self.assertIn("verify that this user is authorized", keyed[("software", "System update authorization")].detail)
+        self.assertEqual(keyed[("software", "APT security repository")].status, "WARN")
 
     def test_report_detects_present_and_absent_optional_hardware(self):
         wifi = self.make("sys/class/net/wlp1s0/wireless")
@@ -78,6 +81,68 @@ class CompatibilityReportTests(unittest.TestCase):
         self.assertIn("mist-shell", keyed[("software", "Mist launchers")].detail)
         self.assertEqual(keyed[("software", "Desktop helper commands")].status, "INFO")
         self.assertIn("orca", keyed[("software", "Desktop helper commands")].detail)
+        self.assertIn("foot", keyed[("software", "Desktop helper commands")].detail)
+        self.assertEqual(keyed[("software", "System update authorization")].status, "WARN")
+        self.assertIn("sudo is not installed", keyed[("software", "System update authorization")].detail)
+
+    def test_report_detects_active_apt_security_suites_but_not_disabled_or_commented_sources(self):
+        self.make(
+            "etc/apt/sources.list.d/debian.sources",
+            """Types: deb
+URIs: https://deb.debian.org/debian-security
+Suites: trixie-security
+Components: main
+
+Types: deb
+URIs: https://security.debian.org/debian-security
+Suites: trixie-security
+Enabled: no
+""",
+        )
+        self.make(
+            "etc/apt/sources.list.d/old.list",
+            "# deb https://security.debian.org/debian-security trixie-security main\n",
+        )
+
+        with patch.object(doctor.shutil, "which", return_value=None):
+            findings = doctor.collect_report(root=self.root, environ={})
+        security = next(item for item in findings if item.name == "APT security repository")
+        self.assertEqual(security.status, "INFO")
+        self.assertIn("appears to include", security.detail)
+
+    def test_report_detects_active_legacy_binary_security_source(self):
+        self.make(
+            "etc/apt/sources.list",
+            "deb https://mirror.example/debian trixie-security main\n",
+        )
+        with patch.object(doctor.shutil, "which", return_value=None):
+            findings = doctor.collect_report(root=self.root, environ={})
+        security = next(item for item in findings if item.name == "APT security repository")
+        self.assertEqual(security.status, "INFO")
+
+    def test_report_does_not_treat_source_only_entry_as_binary_updates(self):
+        self.make(
+            "etc/apt/sources.list",
+            "deb-src https://security.debian.org/debian-security trixie-security main\n",
+        )
+        with patch.object(doctor.shutil, "which", return_value=None):
+            findings = doctor.collect_report(root=self.root, environ={})
+        security = next(item for item in findings if item.name == "APT security repository")
+        self.assertEqual(security.status, "WARN")
+
+    def test_report_warns_when_only_disabled_security_sources_exist(self):
+        self.make(
+            "etc/apt/sources.list.d/debian.sources",
+            """Types: deb
+URIs: https://security.debian.org/debian-security
+Suites: trixie-security
+Enabled: no
+""",
+        )
+        with patch.object(doctor.shutil, "which", return_value=None):
+            findings = doctor.collect_report(root=self.root, environ={})
+        security = next(item for item in findings if item.name == "APT security repository")
+        self.assertEqual(security.status, "WARN")
 
     def test_report_marks_non_debian_release_as_warning_not_failure(self):
         (self.root / "etc/os-release").write_text('ID=ubuntu\nVERSION_CODENAME=noble\n')

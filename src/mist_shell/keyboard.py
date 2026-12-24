@@ -20,9 +20,16 @@ class KeyboardLayout:
     variant: str = ""
 
 
+@dataclass(frozen=True)
+class KeyboardOption:
+    code: str
+    name: str
+
+
 _LAYOUT_LINE = re.compile(r"^\s*([a-zA-Z0-9_+-]+)\s+(.+?)\s*$")
 _VARIANT_LINE = re.compile(r"^\s*([a-zA-Z0-9_+-]+)\s+([a-zA-Z0-9_+-]+):\s+(.+?)\s*$")
-_ASSIGNMENT = re.compile(r"^\s*(XKB_DEFAULT_LAYOUT|XKB_DEFAULT_VARIANT)\s*=")
+_OPTION_LINE = re.compile(r"^\s*([a-zA-Z0-9_+-]+:[a-zA-Z0-9_+-]+)\s+(.+?)\s*$")
+_ASSIGNMENT = re.compile(r"^\s*(XKB_DEFAULT_LAYOUT|XKB_DEFAULT_VARIANT|XKB_DEFAULT_OPTIONS)\s*=")
 _RULES_FILE = Path("/usr/share/X11/xkb/rules/evdev.lst")
 
 
@@ -72,6 +79,29 @@ def available_variants(layout: str, rules_file: Path = _RULES_FILE) -> list[Keyb
     ]
 
 
+def available_options(rules_file: Path = _RULES_FILE) -> list[KeyboardOption]:
+    """Parse installed XKB options, ignoring group headings in the rules list."""
+    options: list[KeyboardOption] = []
+    section = ""
+    try:
+        lines = rules_file.read_text(encoding="utf-8").splitlines()
+    except (OSError, UnicodeError) as exc:
+        raise KeyboardLayoutError(f"Could not read installed keyboard options: {exc}") from exc
+
+    for line in lines:
+        stripped = line.strip()
+        if stripped.startswith("!"):
+            section = stripped[1:].strip()
+            continue
+        if not stripped or section != "option":
+            continue
+        match = _OPTION_LINE.match(line)
+        if match:
+            code, name = match.groups()
+            options.append(KeyboardOption(code, name))
+    return options
+
+
 def _config_home(config_home: Path | None = None) -> Path:
     if config_home is not None:
         return Path(config_home)
@@ -92,7 +122,7 @@ def current_layout(config_home: Path | None = None) -> tuple[str, str]:
     values = {"XKB_DEFAULT_LAYOUT": "us", "XKB_DEFAULT_VARIANT": ""}
     for line in lines:
         match = _ASSIGNMENT.match(line)
-        if match:
+        if match and match.group(1) in values:
             values[match.group(1)] = line.split("=", 1)[1].strip()
     return (
         values["XKB_DEFAULT_LAYOUT"].split(",", 1)[0],
@@ -100,18 +130,43 @@ def current_layout(config_home: Path | None = None) -> tuple[str, str]:
     )
 
 
+def current_options(config_home: Path | None = None) -> list[str]:
+    """Return configured XKB options, preserving their order."""
+    environment_file = _config_home(config_home) / "labwc" / "environment"
+    try:
+        lines = environment_file.read_text(encoding="utf-8").splitlines()
+    except FileNotFoundError:
+        return []
+    except (OSError, UnicodeError) as exc:
+        raise KeyboardLayoutError(f"Could not read labwc environment settings: {exc}") from exc
+    values = [
+        line.split("=", 1)[1].strip()
+        for line in lines
+        if _ASSIGNMENT.match(line)
+        and line.split("=", 1)[0].strip() == "XKB_DEFAULT_OPTIONS"
+    ]
+    return [option for value in values[-1:] for option in value.split(",") if option]
+
+
 def save_layout(
     layout: str,
     config_home: Path | None = None,
     rules_file: Path = _RULES_FILE,
     variant: str = "",
+    options: list[str] | None = None,
 ) -> None:
-    """Persist one known layout/variant while preserving other labwc settings."""
+    """Persist one known layout/variant and optionally known XKB options."""
     choices = available_layout_choices(rules_file)
     if not isinstance(layout, str) or not isinstance(variant, str):
         raise ValueError("Choose a keyboard layout from the installed list")
     if not any(choice.code == layout and choice.variant == variant for choice in choices):
         raise ValueError("Choose a keyboard layout and variant from the installed list")
+    if options is not None:
+        if not isinstance(options, list) or any(not isinstance(option, str) for option in options):
+            raise ValueError("Choose keyboard options from the installed list")
+        available = {option.code for option in available_options(rules_file)}
+        if len(set(options)) != len(options) or any(option not in available for option in options):
+            raise ValueError("Choose keyboard options from the installed list")
 
     labwc_directory = _config_home(config_home) / "labwc"
     environment_file = labwc_directory / "environment"
@@ -124,9 +179,10 @@ def save_layout(
             original = environment_file.read_text(encoding="utf-8")
         except FileNotFoundError:
             original = ""
-        assignments = {
+        assignments: dict[str, str | None] = {
             "XKB_DEFAULT_LAYOUT": layout,
             "XKB_DEFAULT_VARIANT": variant,
+            "XKB_DEFAULT_OPTIONS": None if options is None else ",".join(options),
         }
         seen: set[str] = set()
         updated: list[str] = []
@@ -139,8 +195,11 @@ def save_layout(
             if name in seen:
                 continue
             seen.add(name)
-            if assignments[name]:
-                updated.append(f"{name}={assignments[name]}")
+            value = assignments[name]
+            if value is None:
+                updated.append(line)
+            elif value:
+                updated.append(f"{name}={value}")
         for name, value in assignments.items():
             if name not in seen and value:
                 if updated and updated[-1].strip():

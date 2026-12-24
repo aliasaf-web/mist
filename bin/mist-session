@@ -5,20 +5,53 @@ export XDG_SESSION_TYPE=wayland
 export XDG_SESSION_DESKTOP=mist
 export XDG_CURRENT_DESKTOP=Mist
 
+# Keep a private session log and rotate an oversized prior log at login.
+STATE_HOME=${XDG_STATE_HOME:-"$HOME/.local/state"}
+case "$STATE_HOME" in
+    /*) ;;
+    *) STATE_HOME="$HOME/.local/state" ;;
+esac
+LOG_DIR="$STATE_HOME/mist"
+SESSION_LOG="$LOG_DIR/session.log"
+umask 077
+if [ ! -L "$LOG_DIR" ] && mkdir -p "$LOG_DIR" 2>/dev/null; then
+    chmod 0700 "$LOG_DIR" 2>/dev/null || true
+    if [ ! -L "$SESSION_LOG" ] && [ ! -d "$SESSION_LOG" ]; then
+        if [ -f "$SESSION_LOG" ]; then
+            log_size=$(wc -c < "$SESSION_LOG" 2>/dev/null | tr -d '[:space:]' || printf 0)
+            case "$log_size" in
+                ''|*[!0-9]*) log_size=0 ;;
+            esac
+            if [ "$log_size" -gt 1048576 ]; then
+                if [ ! -L "$SESSION_LOG.1" ] && [ ! -d "$SESSION_LOG.1" ]; then
+                    mv -f "$SESSION_LOG" "$SESSION_LOG.1" 2>/dev/null || true
+                else
+                    : > "$SESSION_LOG" 2>/dev/null || true
+                fi
+            fi
+        fi
+        if touch "$SESSION_LOG" 2>/dev/null && chmod 0600 "$SESSION_LOG" 2>/dev/null; then
+            if exec >>"$SESSION_LOG" 2>&1; then
+                printf '\n--- Mist session started %s ---\n' "$(date '+%Y-%m-%dT%H:%M:%S%z' 2>/dev/null || printf unknown)"
+            fi
+        fi
+    fi
+fi
+
 # Keep the session small: notifications, idle/lock handling, and Mist.
 mako_pid=
 swayidle_pid=
 polkit_pid=
 if command -v lxqt-policykit-agent >/dev/null 2>&1; then
-    lxqt-policykit-agent >/dev/null 2>&1 &
+    lxqt-policykit-agent &
     polkit_pid=$!
 fi
 if command -v mako >/dev/null 2>&1; then
-    mako >/dev/null 2>&1 &
+    mako &
     mako_pid=$!
 fi
 if command -v swayidle >/dev/null 2>&1; then
-    swayidle -w timeout 300 'swaylock -f' before-sleep 'swaylock -f' >/dev/null 2>&1 &
+    swayidle -w timeout 300 'swaylock -f' before-sleep 'swaylock -f' &
     swayidle_pid=$!
 fi
 

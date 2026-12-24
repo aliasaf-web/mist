@@ -13,6 +13,30 @@ class _GLibError(Exception):
     pass
 
 
+class _FakeVariant:
+    def __init__(self, *arguments):
+        self.value = arguments[-1]
+
+    def unpack(self):
+        return self.value
+
+
+class _FakeReply:
+    def __init__(self, value):
+        self.value = value
+
+    def unpack(self):
+        return (self.value,)
+
+
+class _FakeObjectManager:
+    def __init__(self, objects):
+        self.objects = objects
+
+    def call_sync(self, *_args):
+        return _FakeReply(self.objects)
+
+
 class SystemUtilityTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -89,8 +113,10 @@ class SystemUtilityTests(unittest.TestCase):
             patch.object(self.services_module, "save_layout") as save,
             patch.object(self.services_module.subprocess, "run") as run,
         ):
-            self.services_module.SystemServices.set_keyboard_layout("us", "dvorak")
-        save.assert_called_once_with("us", variant="dvorak")
+            self.services_module.SystemServices.set_keyboard_layout(
+                "us", "dvorak", ["compose:ralt"]
+            )
+        save.assert_called_once_with("us", variant="dvorak", options=["compose:ralt"])
         args, kwargs = run.call_args
         self.assertEqual(args[0], ["/usr/bin/labwc", "--reconfigure"])
         self.assertTrue(kwargs["check"])
@@ -156,6 +182,148 @@ class SystemUtilityTests(unittest.TestCase):
                 self.services_module.ServiceUnavailable, "makoctl command is not installed"
             ):
                 self.services_module.SystemServices._run_makoctl("history")
+
+    def test_bluetooth_radio_state_aggregates_multiple_adapters(self):
+        objects = {
+            "/org/bluez/hci0": {"org.bluez.Adapter1": {"Powered": _FakeVariant(False)}},
+            "/org/bluez/hci1": {"org.bluez.Adapter1": {"Powered": _FakeVariant(True)}},
+            "/org/bluez/hci2": {"org.bluez.Adapter1": {}},
+        }
+        services = self.services_module.SystemServices()
+        with (
+            patch.object(self.services_module.GLib, "Variant", _FakeVariant, create=True),
+            patch.object(self.services_module.Gio, "DBusCallFlags", types.SimpleNamespace(NONE=0), create=True),
+            patch.object(services, "_proxy", return_value=_FakeObjectManager(objects)),
+        ):
+            self.assertTrue(services.bluetooth_enabled())
+        self.assertEqual(services._bluetooth_adapter_paths, ["/org/bluez/hci0", "/org/bluez/hci1"])
+
+    def test_bluetooth_toggle_applies_to_all_adapters(self):
+        objects = {
+            "/org/bluez/hci0": {"org.bluez.Adapter1": {"Powered": _FakeVariant(True)}},
+            "/org/bluez/hci1": {"org.bluez.Adapter1": {"Powered": _FakeVariant(False)}},
+        }
+        services = self.services_module.SystemServices()
+        with (
+            patch.object(self.services_module.GLib, "Variant", _FakeVariant, create=True),
+            patch.object(self.services_module.Gio, "DBusCallFlags", types.SimpleNamespace(NONE=0), create=True),
+            patch.object(services, "_proxy", return_value=_FakeObjectManager(objects)),
+            patch.object(services, "_set_property") as set_property,
+        ):
+            services.set_bluetooth_enabled(False)
+        paths = [call.args[1] for call in set_property.call_args_list]
+        self.assertEqual(paths, ["/org/bluez/hci0", "/org/bluez/hci1"])
+        self.assertTrue(all(call.args[-1].unpack() is False for call in set_property.call_args_list))
+
+    def test_system_updates_open_an_explicit_interactive_terminal_flow(self):
+        def find_command(command, path=None):
+            return {"foot": "/usr/bin/foot", "sudo": "/usr/bin/sudo"}.get(command)
+
+        with (
+            patch.object(self.services_module.shutil, "which", side_effect=find_command) as which,
+            patch.object(self.services_module.subprocess, "Popen") as popen,
+        ):
+            self.services_module.SystemServices.open_updates_terminal()
+        self.assertEqual(which.call_args_list[0].args, ("foot",))
+        self.assertEqual(which.call_args_list[1].args, ("sudo",))
+        args, kwargs = popen.call_args
+        self.assertEqual(args[0][:4], ["/usr/bin/foot", "-e", "sh", "-c"])
+        script = args[0][4]
+        self.assertIn("sudo apt update && sudo apt upgrade", script)
+        self.assertIn("Press Enter to close this terminal", script)
+        self.assertFalse(kwargs.get("shell", False))
+        self.assertTrue(kwargs["start_new_session"])
+
+    def test_system_updates_report_missing_terminal(self):
+        with patch.object(self.services_module.shutil, "which", return_value=None):
+            with self.assertRaisesRegex(
+                self.services_module.ServiceUnavailable, "foot terminal is not installed"
+            ):
+                self.services_module.SystemServices.open_updates_terminal()
+
+    def test_system_updates_report_missing_sudo_without_opening_terminal(self):
+        def find_command(command, path=None):
+            return "/usr/bin/foot" if command == "foot" else None
+
+        with (
+            patch.object(self.services_module.shutil, "which", side_effect=find_command),
+            patch.object(self.services_module.subprocess, "Popen") as popen,
+        ):
+            with self.assertRaisesRegex(
+                self.services_module.ServiceUnavailable, "sudo is not installed"
+            ):
+                self.services_module.SystemServices.open_updates_terminal()
+        popen.assert_not_called()
+
+    def test_audio_status_clamps_volume_and_reports_malformed_overflow(self):
+        with patch.object(
+            self.services_module.SystemServices,
+            "_run_wpctl",
+            return_value="Volume: 9.0 [MUTED]",
+        ):
+            status = self.services_module.SystemServices().audio_status()
+        self.assertEqual(status.percent, 150)
+        self.assertTrue(status.muted)
+
+        malformed = "Volume: " + "9" * 1000
+        with patch.object(
+            self.services_module.SystemServices,
+            "_run_wpctl",
+            return_value=malformed,
+        ):
+            with self.assertRaisesRegex(
+                self.services_module.ServiceUnavailable, "invalid volume"
+            ):
+                self.services_module.SystemServices().audio_status()
+
+    def test_microphone_status_reads_default_source(self):
+        with patch.object(
+            self.services_module.SystemServices,
+            "_run_wpctl",
+            return_value="Volume: 0.35 [MUTED]",
+        ) as run:
+            status = self.services_module.SystemServices().microphone_status()
+        run.assert_called_once_with("get-volume", "@DEFAULT_AUDIO_SOURCE@")
+        self.assertEqual(status.percent, 35)
+        self.assertTrue(status.muted)
+
+    def test_microphone_mute_targets_default_source(self):
+        with patch.object(self.services_module.SystemServices, "_run_wpctl") as run:
+            self.services_module.SystemServices().toggle_microphone_mute()
+        run.assert_called_once_with("set-mute", "@DEFAULT_AUDIO_SOURCE@", "toggle")
+
+    def test_battery_status_rejects_non_finite_percentages_cleanly(self):
+        for percentage in (float("nan"), float("inf"), float("-inf")):
+            with self.subTest(percentage=percentage):
+                def read_property(_name, _path, _interface, property_name):
+                    return {
+                        "IsPresent": True,
+                        "Percentage": percentage,
+                        "State": 2,
+                    }[property_name]
+
+                with patch.object(
+                    self.services_module.SystemServices,
+                    "_property",
+                    side_effect=read_property,
+                ):
+                    with self.assertRaisesRegex(
+                        self.services_module.ServiceUnavailable, "Battery status could not be read"
+                    ):
+                        self.services_module.SystemServices().battery_status()
+
+    def test_battery_status_clamps_finite_percentage_and_maps_state(self):
+        def read_property(_name, _path, _interface, property_name):
+            return {"IsPresent": True, "Percentage": 103.0, "State": 2}[property_name]
+
+        with patch.object(
+            self.services_module.SystemServices,
+            "_property",
+            side_effect=read_property,
+        ):
+            status = self.services_module.SystemServices().battery_status()
+        self.assertEqual(status.percent, 100)
+        self.assertEqual(status.state, "Discharging")
 
     def test_brightness_status_parses_brightnessctl_machine_output(self):
         with patch.object(

@@ -1,0 +1,69 @@
+"""Tests for installed-application launcher search."""
+
+from __future__ import annotations
+
+import sys
+import unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+
+from mist_shell.applications import application_search_text, matches_application
+
+
+class FakeAppInfo:
+    def get_display_name(self):
+        return "Document Viewer"
+
+    def get_name(self):
+        return "Evince"
+
+    def get_generic_name(self):
+        return "PDF document viewer"
+
+    def get_description(self):
+        return "View and print documents"
+
+    def get_executable(self):
+        return "evince"
+
+    def get_keywords(self):
+        return ["PDF", "paper", "read"]
+
+
+class ApplicationSearchTests(unittest.TestCase):
+    def test_search_index_includes_desktop_app_metadata(self):
+        text = application_search_text(FakeAppInfo())
+        self.assertIn("document viewer", text)
+        self.assertIn("view and print documents", text)
+        self.assertIn("pdf", text)
+        self.assertIn("evince", text)
+
+    def test_queries_match_name_description_executable_and_keywords(self):
+        text = application_search_text(FakeAppInfo())
+        for query in ("document", "print", "evince", "paper", "PDF read"):
+            with self.subTest(query=query):
+                self.assertTrue(matches_application(text, query))
+
+    def test_all_terms_must_match_and_matching_is_case_insensitive(self):
+        text = application_search_text(FakeAppInfo())
+        self.assertTrue(matches_application(text, "VIEWER DOCUMENT"))
+        self.assertFalse(matches_application(text, "viewer spreadsheet"))
+        self.assertTrue(matches_application(text, "  "))
+
+    def test_broken_optional_metadata_does_not_break_launcher_search(self):
+        class BrokenAppInfo:
+            def get_display_name(self):
+                raise RuntimeError("invalid desktop entry")
+
+            def get_name(self):
+                return "Safe app"
+
+            def get_keywords(self):
+                raise RuntimeError("invalid keyword list")
+
+        self.assertEqual(application_search_text(BrokenAppInfo()), "safe app")
+
+
+if __name__ == "__main__":
+    unittest.main()

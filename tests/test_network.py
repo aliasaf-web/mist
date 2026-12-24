@@ -186,6 +186,39 @@ class NetworkListTests(unittest.TestCase):
             "enp3s0": "Connecting",
         })
 
+    def test_wifi_connection_status_shows_active_ssid_and_states_safely(self):
+        active_device = SimpleNamespace(
+            get_device_type=lambda: 2,
+            get_state=lambda: 100,
+            get_active_access_point=lambda: _AccessPoint(bytes((76, 97, 98, 27, 87, 105, 70, 105)), 85),
+        )
+        controller = self.controller_for([active_device])
+        self.assertEqual(
+            controller.wifi_connection_status(), "Connected · Lab" + chr(92) + "u001bWiFi"
+        )
+
+        connecting_device = SimpleNamespace(
+            get_device_type=lambda: 2,
+            get_state=lambda: 70,
+            get_active_access_point=lambda: None,
+        )
+        self.assertEqual(
+            self.controller_for([connecting_device]).wifi_connection_status(), "Connecting"
+        )
+
+        idle_device = SimpleNamespace(
+            get_device_type=lambda: 2,
+            get_state=lambda: 30,
+            get_active_access_point=lambda: None,
+        )
+        self.assertEqual(
+            self.controller_for([idle_device]).wifi_connection_status(), "Not connected"
+        )
+
+    def test_wifi_connection_status_rejects_missing_adapter(self):
+        with self.assertRaisesRegex(self.network_module.NetworkError, "No Wi-Fi adapter"):
+            self.controller_for([]).wifi_connection_status()
+
     def test_enterprise_profile_requires_ca_and_builds_peap_mschapv2(self):
         with tempfile.TemporaryDirectory() as directory:
             ca_file = Path(directory) / "enterprise CA.pem"
@@ -232,6 +265,96 @@ class NetworkListTests(unittest.TestCase):
             self.assertEqual(enterprise.properties["phase2-auth"], "mschapv2")
             expected_ca = ca_file.resolve().as_uri().encode("utf-8") + b"\0"
             self.assertEqual(enterprise.properties["ca-cert"].get_data(), expected_ca)
+
+    def test_enterprise_tls_profile_uses_client_certificate_and_private_key(self):
+        with tempfile.TemporaryDirectory() as directory:
+            ca_file = Path(directory) / "ca.pem"
+            client_file = Path(directory) / "client.pem"
+            key_file = Path(directory) / "private key.pem"
+            for path in (ca_file, client_file, key_file):
+                path.write_text("test PEM placeholder")
+            device = _Device([], path="/wifi-device")
+            profile = _FakeConnection()
+            calls = []
+            original_new = self.network_module.NM.SimpleConnection.new
+            self.network_module.NM.SimpleConnection.new = lambda: profile
+            try:
+                controller = self.network_module.NetworkManagerController.__new__(
+                    self.network_module.NetworkManagerController
+                )
+                controller.client = SimpleNamespace(
+                    get_object_by_path=lambda path: device if path == device.path else _AccessPoint(b"Campus", 80),
+                    get_connections=lambda: [],
+                    add_and_activate_connection_async=lambda *arguments: calls.append(arguments),
+                )
+                network = self.network_module.WifiNetwork(
+                    ssid="Campus", signal=80, secure=True, supported=True,
+                    active=False, access_point_path="/ap", device_path=device.path,
+                    security_type="wpa-eap", eap_method="tls", phase2_auth="",
+                )
+                results = []
+                controller.connect_async(
+                    network,
+                    "key-passphrase",
+                    results.append,
+                    "student@example.edu",
+                    str(ca_file),
+                    str(client_file),
+                    str(key_file),
+                )
+            finally:
+                self.network_module.NM.SimpleConnection.new = original_new
+
+            self.assertEqual(results, [])
+            self.assertEqual(len(calls), 1)
+            enterprise = next(
+                setting for setting in profile.settings
+                if setting.properties.get("eap") == ["tls"]
+            )
+            self.assertEqual(enterprise.properties["identity"], "student@example.edu")
+            self.assertEqual(enterprise.properties["private-key-password"], "key-passphrase")
+            self.assertNotIn("password", enterprise.properties)
+            self.assertNotIn("phase2-auth", enterprise.properties)
+            for property_name, path in (
+                ("ca-cert", ca_file),
+                ("client-cert", client_file),
+                ("private-key", key_file),
+            ):
+                expected = path.resolve().as_uri().encode("utf-8") + b"\0"
+                self.assertEqual(enterprise.properties[property_name].get_data(), expected)
+
+    def test_enterprise_tls_requires_client_certificate_and_key(self):
+        with tempfile.TemporaryDirectory() as directory:
+            ca_file = Path(directory) / "ca.pem"
+            client_file = Path(directory) / "client.pem"
+            ca_file.write_text("CA placeholder")
+            client_file.write_text("client placeholder")
+            device = _Device([], path="/wifi-device")
+            calls = []
+            controller = self.network_module.NetworkManagerController.__new__(
+                self.network_module.NetworkManagerController
+            )
+            controller.client = SimpleNamespace(
+                get_object_by_path=lambda path: device if path == device.path else _AccessPoint(b"Campus", 80),
+                get_connections=lambda: [],
+                add_and_activate_connection_async=lambda *arguments: calls.append(arguments),
+            )
+            network = self.network_module.WifiNetwork(
+                ssid="Campus", signal=80, secure=True, supported=True,
+                active=False, access_point_path="/ap", device_path=device.path,
+                security_type="wpa-eap", eap_method="tls", phase2_auth="",
+            )
+            for cert_path, key_path, expected in (
+                ("", "", "client certificate"),
+                (str(client_file), "", "private key"),
+            ):
+                errors = []
+                controller.connect_async(
+                    network, "", errors.append, "student", str(ca_file), cert_path, key_path
+                )
+                self.assertEqual(len(errors), 1)
+                self.assertIn(expected, errors[0])
+            self.assertEqual(calls, [])
 
     def test_enterprise_profile_rejects_missing_ca_certificate(self):
         device = _Device([], path="/wifi-device")
@@ -392,13 +515,62 @@ class NetworkListTests(unittest.TestCase):
         device = _Device([weak, strong_unsupported, supported, active], active=active)
 
         networks = self.controller_for([device]).list_networks()
-        by_ssid = {network.ssid: network for network in networks}
+        personal = [network for network in networks if network.ssid == " Cafe " and network.secure]
+        open_network = next(
+            network for network in networks if network.ssid == " Cafe " and not network.secure
+        )
 
-        self.assertIn(" Cafe ", by_ssid)
-        self.assertEqual(by_ssid[" Cafe "].signal, 55)
-        self.assertTrue(by_ssid[" Cafe "].supported)
-        self.assertTrue(by_ssid["Active"].active)
+        self.assertEqual(len(personal), 2)
+        supported = next(network for network in personal if network.supported)
+        self.assertEqual(supported.signal, 55)
+        self.assertEqual(supported.security_type, "wpa-psk")
+        self.assertEqual(open_network.signal, 20)
+        self.assertTrue(next(network for network in networks if network.ssid == "Active").active)
         self.assertEqual(networks[0].ssid, "Active")
+
+    def test_non_utf8_and_control_characters_in_ssids_are_displayed_safely_and_connect(self):
+        raw_ssid = b"Cafe\xff\nGuest"
+        access_point = _AccessPoint(raw_ssid, 75, path="/odd-ap")
+        device = _Device([access_point], path="/wifi-device")
+        profile = _FakeConnection()
+        original_new = self.network_module.NM.SimpleConnection.new
+        self.network_module.NM.SimpleConnection.new = lambda: profile
+        try:
+            controller = self.network_module.NetworkManagerController.__new__(
+                self.network_module.NetworkManagerController
+            )
+            controller.client = SimpleNamespace(
+                get_devices=lambda: [device],
+                get_object_by_path={device.path: device, access_point.path: access_point}.get,
+                get_connections=lambda: [],
+                add_and_activate_connection_async=lambda *_arguments: None,
+            )
+            network = controller.list_networks()[0]
+            self.assertEqual(network.ssid, "Cafe�\\u000aGuest")
+            self.assertEqual(network.raw_ssid, raw_ssid)
+            results = []
+            controller.connect_async(network, "", results.append)
+        finally:
+            self.network_module.NM.SimpleConnection.new = original_new
+
+        self.assertEqual(results, [])
+        wifi_setting = next(
+            setting for setting in profile.settings if "ssid" in setting.properties
+        )
+        self.assertEqual(wifi_setting.properties["ssid"].get_data(), raw_ssid)
+
+    def test_same_ssid_advertising_personal_and_enterprise_is_not_collapsed(self):
+        personal_ap = _AccessPoint(b"Campus", 65, rsn=0x100, path="/personal")
+        enterprise_ap = _AccessPoint(b"Campus", 90, rsn=0x400, path="/enterprise")
+        device = _Device([personal_ap, enterprise_ap], path="/wifi-device")
+
+        networks = self.controller_for([device]).list_networks()
+        campus_networks = [network for network in networks if network.ssid == "Campus"]
+
+        self.assertEqual(
+            {(network.security_type, network.signal) for network in campus_networks},
+            {("wpa-psk", 65), ("wpa-eap", 90)},
+        )
 
     def test_scan_uses_async_libnm_signature_and_returns_cached_networks(self):
         access_point = _AccessPoint(b"Scan result", 62, path="/scan-result")

@@ -30,7 +30,16 @@ except (ImportError, ValueError, OSError) as exc:
     )
     raise SystemExit(1) from exc
 
-from mist_shell.keyboard import KeyboardLayout, KeyboardLayoutError, available_layout_choices, current_layout
+from mist_shell.applications import application_search_text, matches_application
+from mist_shell.keyboard import (
+    KeyboardLayout,
+    KeyboardLayoutError,
+    KeyboardOption,
+    available_layout_choices,
+    available_options,
+    current_layout,
+    current_options,
+)
 from mist_shell.network import EthernetInterface, NetworkError, NetworkManagerController, WifiNetwork
 from mist_shell.preferences import (
     PreferenceError,
@@ -82,6 +91,9 @@ class MistShell(Gtk.Application):
         self.keyboard_search: Gtk.SearchEntry | None = None
         self.keyboard_list: Gtk.ListBox | None = None
         self.keyboard_layout_rows: dict[Gtk.ListBoxRow, KeyboardLayout] = {}
+        self.keyboard_options_dialog: Gtk.Dialog | None = None
+        self.keyboard_options_search: Gtk.SearchEntry | None = None
+        self.keyboard_options_rows: dict[Gtk.ListBoxRow, tuple[KeyboardOption, Gtk.CheckButton]] = {}
         self.wifi_dialog: Gtk.Dialog | None = None
         self.saved_wifi_dialog: Gtk.Dialog | None = None
         self.saved_wifi_list: Gtk.ListBox | None = None
@@ -91,15 +103,14 @@ class MistShell(Gtk.Application):
         self.network_manager: NetworkManagerController | None = None
         self.apps_popover: Gtk.Popover | None = None
         self.apps_search: Gtk.SearchEntry | None = None
+        self.apps_list: Gtk.ListBox | None = None
+        self.apps_empty_label: Gtk.Label | None = None
         self.app_rows: dict[Gtk.ListBoxRow, Gio.AppInfo] = {}
+        self.app_search_index: dict[Gtk.ListBoxRow, str] = {}
         self.services = SystemServices()
         self._snapshot: dict[str, object | None] = {}
         self._refreshing = False
         self._action_running = False
-        try:
-            self.network_manager = NetworkManagerController()
-        except (NetworkError, GLib.Error):
-            self.network_manager = None
 
     def do_activate(self) -> None:
         if self.panel is not None:
@@ -335,6 +346,29 @@ class MistShell(Gtk.Application):
         scroller.set_child(list_box)
         content.append(scroller)
 
+        self.apps_list = list_box
+        self.apps_empty_label = Gtk.Label(label="")
+        self.apps_empty_label.add_css_class("muted")
+        self.apps_empty_label.set_visible(False)
+        content.append(self.apps_empty_label)
+        self._refresh_apps()
+
+        popover.set_child(content)
+        button.set_popover(popover)
+        popover.connect("notify::visible", self._apps_popover_visibility_changed)
+        self.apps_popover = popover
+
+    def _refresh_apps(self) -> None:
+        if self.apps_list is None:
+            return
+        child = self.apps_list.get_first_child()
+        while child is not None:
+            following = child.get_next_sibling()
+            self.apps_list.remove(child)
+            child = following
+        self.app_rows.clear()
+        self.app_search_index.clear()
+
         found_apps = [app for app in Gio.AppInfo.get_all() if app.should_show()]
         found_apps.sort(key=lambda app: app.get_display_name().casefold())
         for app in found_apps:
@@ -342,24 +376,37 @@ class MistShell(Gtk.Application):
             row.set_activatable(True)
             row.set_selectable(False)
             row.add_css_class("app-row")
+            row_content = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+            app_icon = app.get_icon()
+            if app_icon is not None:
+                icon = Gtk.Image.new_from_gicon(app_icon)
+                icon.set_pixel_size(28)
+                row_content.append(icon)
+            details = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
             label = Gtk.Label(label=app.get_display_name())
             label.set_xalign(0)
-            row.set_child(label)
-            list_box.append(row)
+            label.set_hexpand(True)
+            details.append(label)
+            description = app.get_description()
+            if description:
+                detail = Gtk.Label(label=description)
+                detail.set_xalign(0)
+                detail.set_wrap(True)
+                detail.set_hexpand(True)
+                detail.add_css_class("app-description")
+                details.append(detail)
+            row_content.append(details)
+            row.set_child(row_content)
+            self.apps_list.append(row)
             self.app_rows[row] = app
+            self.app_search_index[row] = application_search_text(app)
 
-        if not found_apps:
-            empty = Gtk.Label(label="No apps are installed.")
-            empty.add_css_class("muted")
-            content.append(empty)
-
-        popover.set_child(content)
-        button.set_popover(popover)
-        popover.connect("notify::visible", self._apps_popover_visibility_changed)
-        self.apps_popover = popover
+        if self.apps_search is not None:
+            self._filter_apps(self.apps_search)
 
     def _apps_popover_visibility_changed(self, popover: Gtk.Popover, _property) -> None:
         if popover.get_visible():
+            self._refresh_apps()
             GLib.idle_add(self._focus_app_search)
 
     def _focus_app_search(self) -> bool:
@@ -368,9 +415,19 @@ class MistShell(Gtk.Application):
         return GLib.SOURCE_REMOVE
 
     def _filter_apps(self, _entry: Gtk.SearchEntry) -> None:
-        query = self.apps_search.get_text().strip().casefold() if self.apps_search else ""
-        for row, app in self.app_rows.items():
-            row.set_visible(not query or query in app.get_display_name().casefold())
+        query = self.apps_search.get_text().strip() if self.apps_search else ""
+        visible_count = 0
+        for row, search_text in self.app_search_index.items():
+            visible = matches_application(search_text, query)
+            row.set_visible(visible)
+            visible_count += int(visible)
+        if self.apps_empty_label is not None:
+            if not self.app_search_index:
+                self.apps_empty_label.set_text("No apps are installed.")
+                self.apps_empty_label.set_visible(True)
+            else:
+                self.apps_empty_label.set_text("No apps match your search.")
+                self.apps_empty_label.set_visible(bool(query) and visible_count == 0)
 
     def _launch_app(self, _list_box: Gtk.ListBox, row: Gtk.ListBoxRow) -> None:
         app = self.app_rows.get(row)
@@ -383,6 +440,57 @@ class MistShell(Gtk.Application):
         except GLib.Error as exc:
             if self.error_label is not None:
                 self.error_label.set_text(f"Could not open app: {exc.message}")
+
+    def _open_shortcut_help(self, _button: Gtk.Button) -> None:
+        dialog = Gtk.Dialog(
+            title="Keyboard shortcuts",
+            transient_for=self.quick_panel,
+            modal=True,
+        )
+        self._apply_window_accessibility(dialog)
+        dialog.set_default_size(500, 500)
+        content = dialog.get_content_area()
+        content.set_spacing(10)
+        content.set_margin_top(18)
+        content.set_margin_bottom(18)
+        content.set_margin_start(18)
+        content.set_margin_end(18)
+
+        note = Gtk.Label(
+            label="These are Mist's default labwc shortcuts. A personal labwc configuration may use different bindings."
+        )
+        note.set_wrap(True)
+        note.set_xalign(0)
+        note.add_css_class("muted")
+        content.append(note)
+
+        shortcuts = (
+            ("Super+1–4", "Switch to workspace 1–4"),
+            ("Super+Shift+1–4", "Move the focused window to workspace 1–4"),
+            ("Super+L", "Lock the session"),
+            ("Super+Alt+S", "Start Orca screen reader"),
+            ("Volume up/down", "Change output volume"),
+            ("Volume mute", "Toggle output mute"),
+            ("Microphone mute", "Toggle microphone mute"),
+            ("Brightness up/down", "Change display brightness"),
+        )
+        for shortcut, description in shortcuts:
+            row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
+            key_label = Gtk.Label(label=shortcut)
+            key_label.set_xalign(0)
+            key_label.set_size_request(150, -1)
+            key_label.add_css_class("status-name")
+            row.append(key_label)
+            detail = Gtk.Label(label=description)
+            detail.set_xalign(0)
+            detail.set_wrap(True)
+            detail.set_hexpand(True)
+            row.append(detail)
+            content.append(row)
+
+        dialog.add_button("Close", Gtk.ResponseType.CLOSE)
+        dialog.connect("response", lambda current, _response: current.close())
+        dialog.present()
 
     def _build_quick_panel(self) -> None:
         self.quick_panel = Gtk.ApplicationWindow(application=self)
@@ -414,6 +522,11 @@ class MistShell(Gtk.Application):
         subtitle.set_xalign(0)
         subtitle.add_css_class("muted")
         content.append(subtitle)
+
+        shortcuts_button = Gtk.Button(label="Keyboard shortcuts")
+        shortcuts_button.add_css_class("quiet-button")
+        shortcuts_button.connect("clicked", self._open_shortcut_help)
+        content.append(shortcuts_button)
 
         self.large_text_toggle = Gtk.CheckButton(label="Larger text")
         self.large_text_toggle.set_tooltip_text("Increase text size across Mist")
@@ -452,9 +565,11 @@ class MistShell(Gtk.Application):
         self._append_control_row(content, "Battery", "battery", None)
         self._append_brightness_control(content)
         self._append_audio_row(content)
+        self._append_microphone_row(content)
         self._append_utility_buttons(content)
         self._append_accessibility_tools(content)
         self._append_input_tools(content)
+        self._append_maintenance_tools(content)
         self._append_session_controls(content)
 
         self.error_label = Gtk.Label(label="")
@@ -601,7 +716,61 @@ class MistShell(Gtk.Application):
         layout_button.add_css_class("small-button")
         layout_button.connect("clicked", self._open_keyboard_layout_dialog)
         row.append(layout_button)
+        options_button = Gtk.Button(label="Keyboard options")
+        options_button.set_tooltip_text("Choose layout switching, compose, and other XKB options")
+        options_button.add_css_class("small-button")
+        options_button.connect("clicked", self._open_keyboard_options_dialog)
+        row.append(options_button)
         parent.append(row)
+
+    def _append_maintenance_tools(self, parent: Gtk.Box) -> None:
+        row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        label = Gtk.Label(label="Maintenance")
+        label.set_xalign(0)
+        label.set_hexpand(True)
+        label.add_css_class("status-name")
+        row.append(label)
+        updates_button = Gtk.Button(label="System updates")
+        updates_button.set_tooltip_text("Review and install updates from configured Debian repositories")
+        updates_button.add_css_class("small-button")
+        updates_button.connect("clicked", self._confirm_system_updates)
+        row.append(updates_button)
+        parent.append(row)
+
+    def _confirm_system_updates(self, _button: Gtk.Button) -> None:
+        dialog = Gtk.Dialog(
+            title="System updates",
+            transient_for=self.quick_panel,
+            modal=True,
+        )
+        self._apply_window_accessibility(dialog)
+        dialog.add_button("Cancel", Gtk.ResponseType.CANCEL)
+        dialog.add_button("Open terminal", Gtk.ResponseType.ACCEPT)
+        label = Gtk.Label(
+            label=(
+                "Mist will open a terminal to check for updates using Debian's package manager. "
+                "You will need administrator authorization and can review the proposed changes "
+                "before confirming the upgrade."
+            )
+        )
+        label.set_wrap(True)
+        label.set_margin_top(18)
+        label.set_margin_bottom(18)
+        label.set_margin_start(20)
+        label.set_margin_end(20)
+        dialog.get_content_area().append(label)
+        dialog.connect("response", self._system_updates_response)
+        dialog.present()
+
+    def _system_updates_response(self, dialog: Gtk.Dialog, response: int) -> None:
+        dialog.destroy()
+        if response != Gtk.ResponseType.ACCEPT:
+            return
+        try:
+            self.services.open_updates_terminal()
+        except (ServiceUnavailable, OSError) as exc:
+            if self.error_label is not None:
+                self.error_label.set_text(f"Could not open system updates: {exc}")
 
     def _open_keyboard_layout_dialog(self, _button: Gtk.Button) -> None:
         if self.keyboard_dialog is not None:
@@ -673,7 +842,12 @@ class MistShell(Gtk.Application):
     def _filter_keyboard_layouts(self, _entry: Gtk.SearchEntry) -> None:
         query = self.keyboard_search.get_text().strip().casefold() if self.keyboard_search else ""
         for row, layout in self.keyboard_layout_rows.items():
-            row.set_visible(not query or query in layout.code.casefold() or query in layout.name.casefold())
+            row.set_visible(
+                not query
+                or query in layout.code.casefold()
+                or query in layout.variant.casefold()
+                or query in layout.name.casefold()
+            )
 
     def _focus_keyboard_search(self) -> bool:
         if self.keyboard_dialog is not None and self.keyboard_search is not None:
@@ -700,6 +874,105 @@ class MistShell(Gtk.Application):
         self.keyboard_search = None
         self.keyboard_list = None
         self.keyboard_layout_rows = {}
+        return False
+
+    def _open_keyboard_options_dialog(self, _button: Gtk.Button) -> None:
+        if self.keyboard_options_dialog is not None:
+            self.keyboard_options_dialog.present()
+            return
+        try:
+            options = available_options()
+            selected_options = set(current_options())
+        except KeyboardLayoutError as exc:
+            if self.error_label is not None:
+                self.error_label.set_text(str(exc))
+            return
+
+        dialog = Gtk.Dialog(title="Keyboard options", transient_for=self.quick_panel, modal=True)
+        self._apply_window_accessibility(dialog)
+        dialog.set_default_size(460, 480)
+        content = dialog.get_content_area()
+        content.set_spacing(10)
+        content.set_margin_top(16)
+        content.set_margin_bottom(16)
+        content.set_margin_start(16)
+        content.set_margin_end(16)
+        note = Gtk.Label(
+            label="Select one or more options. Available choices depend on installed XKB data."
+        )
+        note.set_wrap(True)
+        note.set_xalign(0)
+        note.add_css_class("muted")
+        content.append(note)
+
+        search = Gtk.SearchEntry()
+        search.set_placeholder_text("Search keyboard options")
+        content.append(search)
+        option_list = Gtk.ListBox()
+        option_list.set_selection_mode(Gtk.SelectionMode.NONE)
+        self.keyboard_options_rows = {}
+        for option in options:
+            row = Gtk.ListBoxRow()
+            row.set_selectable(False)
+            toggle = Gtk.CheckButton(label=f"{option.name} ({option.code})")
+            toggle.set_active(option.code in selected_options)
+            row.set_child(toggle)
+            option_list.append(row)
+            self.keyboard_options_rows[row] = (option, toggle)
+        search.connect("search-changed", self._filter_keyboard_options)
+        self.keyboard_options_search = search
+        scroller = Gtk.ScrolledWindow()
+        scroller.set_vexpand(True)
+        scroller.set_child(option_list)
+        content.append(scroller)
+        dialog.add_button("Cancel", Gtk.ResponseType.CANCEL)
+        dialog.add_button("Apply", Gtk.ResponseType.ACCEPT)
+        dialog.connect("response", self._keyboard_options_response)
+        dialog.connect("close-request", self._keyboard_options_closed)
+        self.keyboard_options_dialog = dialog
+        dialog.present()
+        GLib.idle_add(self._focus_keyboard_options_search)
+
+    def _filter_keyboard_options(self, _entry: Gtk.SearchEntry) -> None:
+        query = (
+            self.keyboard_options_search.get_text().strip().casefold()
+            if self.keyboard_options_search
+            else ""
+        )
+        for row, (option, _toggle) in self.keyboard_options_rows.items():
+            row.set_visible(
+                not query or query in option.code.casefold() or query in option.name.casefold()
+            )
+
+    def _focus_keyboard_options_search(self) -> bool:
+        if self.keyboard_options_dialog is not None and self.keyboard_options_search is not None:
+            self.keyboard_options_search.grab_focus()
+        return GLib.SOURCE_REMOVE
+
+    def _keyboard_options_response(self, dialog: Gtk.Dialog, response: int) -> None:
+        options = [
+            option.code
+            for option, toggle in self.keyboard_options_rows.values()
+            if toggle.get_active()
+        ]
+        dialog.close()
+        if response != Gtk.ResponseType.ACCEPT:
+            return
+        try:
+            layout, variant = current_layout()
+        except KeyboardLayoutError as exc:
+            if self.error_label is not None:
+                self.error_label.set_text(str(exc))
+            return
+        self._run_action(
+            lambda: self.services.set_keyboard_layout(layout, variant, options),
+            success_message="Keyboard options saved.",
+        )
+
+    def _keyboard_options_closed(self, _dialog: Gtk.Dialog) -> bool:
+        self.keyboard_options_dialog = None
+        self.keyboard_options_search = None
+        self.keyboard_options_rows = {}
         return False
 
     def _open_utility(self, _button: Gtk.Button, utility: str) -> None:
@@ -893,8 +1166,7 @@ class MistShell(Gtk.Application):
             "Open network",
             "WPA / WPA2 Personal",
             "WPA3 Personal (SAE)",
-            "Enterprise (PEAP / MSCHAPv2)",
-            "Enterprise (TTLS / PAP)",
+            "Enterprise (802.1X)",
         ])
         security_mode.set_tooltip_text("Choose the security used by the hidden network")
         content.append(security_mode)
@@ -902,25 +1174,54 @@ class MistShell(Gtk.Application):
         password_entry.set_placeholder_text("Wi-Fi password")
         password_entry.set_sensitive(False)
         content.append(password_entry)
-        enterprise_fields, identity_entry, eap_mode, ca_certificate_entry = self._build_enterprise_fields(content, dialog)
+        (
+            enterprise_fields,
+            identity_entry,
+            eap_mode,
+            ca_certificate_entry,
+            client_certificate_entry,
+            private_key_entry,
+            tls_fields,
+        ) = self._build_enterprise_fields(content, dialog)
         enterprise_fields.set_visible(False)
 
         def update_security_fields(dropdown: Gtk.DropDown, _pspec=None) -> None:
             selected = dropdown.get_selected()
             password_entry.set_sensitive(selected != 0)
-            enterprise_fields.set_visible(selected in (3, 4))
+            enterprise_fields.set_visible(selected == 3)
+            password_entry.set_placeholder_text(
+                "Private-key passphrase (if required)"
+                if eap_mode.get_selected() == 3
+                else "Enterprise password"
+            )
+
+        def update_eap_fields(dropdown: Gtk.DropDown, _pspec=None) -> None:
+            is_tls = dropdown.get_selected() == 3
+            tls_fields.set_visible(is_tls)
+            password_entry.set_placeholder_text(
+                "Private-key passphrase (if required)" if is_tls else "Enterprise password"
+            )
 
         security_mode.connect("notify::selected", update_security_fields)
+        eap_mode.connect("notify::selected", update_eap_fields)
         dialog.connect(
-            "response", self._hidden_wifi_response, ssid_entry, security_mode, password_entry,
-            identity_entry, eap_mode, ca_certificate_entry,
+            "response",
+            self._hidden_wifi_response,
+            ssid_entry,
+            security_mode,
+            password_entry,
+            identity_entry,
+            eap_mode,
+            ca_certificate_entry,
+            client_certificate_entry,
+            private_key_entry,
         )
         dialog.present()
         ssid_entry.grab_focus()
 
     def _build_enterprise_fields(
         self, parent: Gtk.Box, dialog: Gtk.Dialog
-    ) -> tuple[Gtk.Box, Gtk.Entry, Gtk.DropDown, Gtk.Entry]:
+    ) -> tuple[Gtk.Box, Gtk.Entry, Gtk.DropDown, Gtk.Entry, Gtk.Entry, Gtk.Entry, Gtk.Box]:
         fields = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
         identity = Gtk.Entry()
         identity.set_placeholder_text("Enterprise username / identity")
@@ -928,35 +1229,70 @@ class MistShell(Gtk.Application):
         eap_mode = Gtk.DropDown.new_from_strings([
             "PEAP with MSCHAPv2",
             "TTLS with PAP",
+            "TTLS with MSCHAPv2",
+            "EAP-TLS (client certificate)",
         ])
         fields.append(eap_mode)
-        certificate_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
-        certificate = Gtk.Entry()
-        certificate.set_hexpand(True)
-        certificate.set_placeholder_text("CA certificate file path")
-        certificate_row.append(certificate)
+
+        ca_certificate = self._certificate_picker(
+            "CA certificate file path", "Choose the network certificate authority", dialog
+        )
+        fields.append(ca_certificate[0])
+
+        tls_fields = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+        client_certificate = self._certificate_picker(
+            "Client certificate file path", "Choose the client certificate", dialog
+        )
+        private_key = self._certificate_picker(
+            "Private key file path", "Choose the private key", dialog
+        )
+        tls_fields.append(client_certificate[0])
+        tls_fields.append(private_key[0])
+        tls_fields.set_visible(False)
+        fields.append(tls_fields)
+        eap_mode.connect(
+            "notify::selected",
+            lambda dropdown, _pspec: tls_fields.set_visible(dropdown.get_selected() == 3),
+        )
+        parent.append(fields)
+        return (
+            fields,
+            identity,
+            eap_mode,
+            ca_certificate[1],
+            client_certificate[1],
+            private_key[1],
+            tls_fields,
+        )
+
+    def _certificate_picker(
+        self, placeholder: str, title: str, dialog: Gtk.Dialog
+    ) -> tuple[Gtk.Box, Gtk.Entry]:
+        row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        entry = Gtk.Entry()
+        entry.set_hexpand(True)
+        entry.set_placeholder_text(placeholder)
+        row.append(entry)
         browse = Gtk.Button(label="Browse…")
         browse.add_css_class("small-button")
-        browse.connect("clicked", self._browse_ca_certificate, dialog, certificate)
-        certificate_row.append(browse)
-        fields.append(certificate_row)
-        parent.append(fields)
-        return fields, identity, eap_mode, certificate
+        browse.connect("clicked", self._browse_certificate, dialog, entry, title)
+        row.append(browse)
+        return row, entry
 
-    def _browse_ca_certificate(
-        self, _button: Gtk.Button, parent: Gtk.Dialog, entry: Gtk.Entry
+    def _browse_certificate(
+        self, _button: Gtk.Button, parent: Gtk.Dialog, entry: Gtk.Entry, title: str
     ) -> None:
         chooser = Gtk.FileChooserNative.new(
-            "Choose the network certificate authority",
+            title,
             parent,
             Gtk.FileChooserAction.OPEN,
             "Choose",
             "Cancel",
         )
-        chooser.connect("response", self._ca_certificate_selected, entry)
+        chooser.connect("response", self._certificate_selected, entry)
         chooser.show()
 
-    def _ca_certificate_selected(
+    def _certificate_selected(
         self, chooser: Gtk.FileChooserNative, response: int, entry: Gtk.Entry
     ) -> None:
         if response == Gtk.ResponseType.ACCEPT:
@@ -975,18 +1311,29 @@ class MistShell(Gtk.Application):
         identity_entry: Gtk.Entry,
         eap_mode: Gtk.DropDown,
         ca_certificate_entry: Gtk.Entry,
+        client_certificate_entry: Gtk.Entry,
+        private_key_entry: Gtk.Entry,
     ) -> None:
         ssid = ssid_entry.get_text()
         password = password_entry.get_text()
         security_index = security_mode.get_selected()
-        security_type = {0: "open", 1: "wpa-psk", 2: "sae", 3: "wpa-eap", 4: "wpa-eap"}.get(security_index)
+        security_type = {0: "open", 1: "wpa-psk", 2: "sae", 3: "wpa-eap"}.get(security_index)
         if security_type is None:
             dialog.close()
             return
         is_secured = security_type != "open"
-        eap_method, phase2_auth = ("ttls", "pap") if security_index == 4 else ("peap", "mschapv2")
+        eap_choices = [
+            ("peap", "mschapv2"),
+            ("ttls", "pap"),
+            ("ttls", "mschapv2"),
+            ("tls", ""),
+        ]
+        selected_eap = min(eap_mode.get_selected(), len(eap_choices) - 1)
+        eap_method, phase2_auth = eap_choices[selected_eap]
         identity = identity_entry.get_text()
         ca_path = ca_certificate_entry.get_text()
+        client_certificate_path = client_certificate_entry.get_text()
+        private_key_path = private_key_entry.get_text()
         dialog.close()
         if response != Gtk.ResponseType.ACCEPT or self.network_manager is None:
             return
@@ -1007,7 +1354,14 @@ class MistShell(Gtk.Application):
             if self.wifi_message is not None:
                 self.wifi_message.set_text(f"Could not connect: {exc}")
             return
-        self._connect_wifi(network, password, identity, ca_path)
+        self._connect_wifi(
+            network,
+            password,
+            identity,
+            ca_path,
+            client_certificate_path,
+            private_key_path,
+        )
 
     def _scan_wifi(self, _button: Gtk.Button) -> None:
         if self.wifi_message is None:
@@ -1038,6 +1392,11 @@ class MistShell(Gtk.Application):
             return
 
         self.wifi_message.set_text("Select a network to connect.")
+        security_labels = {
+            "wpa-psk": "WPA/WPA2 personal",
+            "sae": "WPA3 personal",
+            "wpa-eap": "Enterprise Wi-Fi",
+        }
         for network in networks:
             row = Gtk.ListBoxRow()
             row.set_selectable(False)
@@ -1046,7 +1405,7 @@ class MistShell(Gtk.Application):
             security = (
                 "Unsupported security"
                 if not network.supported
-                else "Secured"
+                else security_labels.get(network.security_type, "Secured")
                 if network.secure
                 else "Open"
             )
@@ -1115,11 +1474,37 @@ class MistShell(Gtk.Application):
         identity_entry = None
         eap_mode = None
         ca_certificate_entry = None
+        client_certificate_entry = None
+        private_key_entry = None
         if network.security_type == "wpa-eap":
-            _fields, identity_entry, eap_mode, ca_certificate_entry = self._build_enterprise_fields(content, dialog)
+            (
+                _fields,
+                identity_entry,
+                eap_mode,
+                ca_certificate_entry,
+                client_certificate_entry,
+                private_key_entry,
+                tls_fields,
+            ) = self._build_enterprise_fields(content, dialog)
+
+            def update_password_hint(dropdown: Gtk.DropDown, _pspec=None) -> None:
+                is_tls = dropdown.get_selected() == 3
+                entry.set_placeholder_text(
+                    "Private-key passphrase (if required)" if is_tls else "Enterprise password"
+                )
+                tls_fields.set_visible(is_tls)
+
+            eap_mode.connect("notify::selected", update_password_hint)
         dialog.connect(
-            "response", self._wifi_password_response, network, entry,
-            identity_entry, eap_mode, ca_certificate_entry,
+            "response",
+            self._wifi_password_response,
+            network,
+            entry,
+            identity_entry,
+            eap_mode,
+            ca_certificate_entry,
+            client_certificate_entry,
+            private_key_entry,
         )
         dialog.present()
         (identity_entry or entry).grab_focus()
@@ -1133,29 +1518,61 @@ class MistShell(Gtk.Application):
         identity_entry: Gtk.Entry | None,
         eap_mode: Gtk.DropDown | None,
         ca_certificate_entry: Gtk.Entry | None,
+        client_certificate_entry: Gtk.Entry | None,
+        private_key_entry: Gtk.Entry | None,
     ) -> None:
         password = entry.get_text()
         identity = identity_entry.get_text() if identity_entry is not None else ""
         ca_path = ca_certificate_entry.get_text() if ca_certificate_entry is not None else ""
+        client_certificate_path = (
+            client_certificate_entry.get_text() if client_certificate_entry is not None else ""
+        )
+        private_key_path = private_key_entry.get_text() if private_key_entry is not None else ""
         if network.security_type == "wpa-eap" and eap_mode is not None:
+            eap_choices = [
+                ("peap", "mschapv2"),
+                ("ttls", "pap"),
+                ("ttls", "mschapv2"),
+                ("tls", ""),
+            ]
+            selected_eap = min(eap_mode.get_selected(), len(eap_choices) - 1)
             network = replace(
                 network,
-                eap_method="peap" if eap_mode.get_selected() == 0 else "ttls",
-                phase2_auth="mschapv2" if eap_mode.get_selected() == 0 else "pap",
+                eap_method=eap_choices[selected_eap][0],
+                phase2_auth=eap_choices[selected_eap][1],
             )
         dialog.close()
         if response == Gtk.ResponseType.ACCEPT:
-            self._connect_wifi(network, password, identity, ca_path)
+            self._connect_wifi(
+                network,
+                password,
+                identity,
+                ca_path,
+                client_certificate_path,
+                private_key_path,
+            )
 
     def _connect_wifi(
-        self, network: WifiNetwork, password: str, identity: str = "", ca_path: str = ""
+        self,
+        network: WifiNetwork,
+        password: str,
+        identity: str = "",
+        ca_path: str = "",
+        client_certificate_path: str = "",
+        private_key_path: str = "",
     ) -> None:
         if self.network_manager is None or self.wifi_message is None:
             return
         self.wifi_message.set_text(f"Connecting to {network.ssid}…")
         try:
             self.network_manager.connect_async(
-                network, password, self._wifi_connection_finished, identity, ca_path
+                network,
+                password,
+                self._wifi_connection_finished,
+                identity,
+                ca_path,
+                client_certificate_path,
+                private_key_path,
             )
         except (GLib.Error, NetworkError, RuntimeError, TypeError, ValueError) as exc:
             self.wifi_message.set_text(f"Could not connect: {exc}")
@@ -1203,6 +1620,30 @@ class MistShell(Gtk.Application):
         mute_button.add_css_class("small-button")
         mute_button.connect("clicked", self._toggle_mute)
         self.action_buttons["audio"] = mute_button
+        row.append(mute_button)
+        parent.append(row)
+
+    def _append_microphone_row(self, parent: Gtk.Box) -> None:
+        row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        row.add_css_class("status-row")
+
+        label = Gtk.Label(label="Microphone")
+        label.set_xalign(0)
+        label.set_hexpand(True)
+        label.add_css_class("status-name")
+        row.append(label)
+
+        state = Gtk.Label(label="Checking…")
+        state.set_xalign(1)
+        state.add_css_class("muted")
+        self.status_labels["microphone"] = state
+        row.append(state)
+
+        mute_button = Gtk.Button(label="Mute")
+        mute_button.set_tooltip_text("Mute or unmute the default microphone")
+        mute_button.add_css_class("small-button")
+        mute_button.connect("clicked", self._toggle_microphone_mute)
+        self.action_buttons["microphone"] = mute_button
         row.append(mute_button)
         parent.append(row)
 
@@ -1272,6 +1713,9 @@ class MistShell(Gtk.Application):
     def _toggle_mute(self, _button: Gtk.Button) -> None:
         self._run_action(self.services.toggle_mute)
 
+    def _toggle_microphone_mute(self, _button: Gtk.Button) -> None:
+        self._run_action(self.services.toggle_microphone_mute)
+
     def _refresh_status(self) -> bool:
         if self._refreshing:
             return True
@@ -1280,6 +1724,12 @@ class MistShell(Gtk.Application):
         return True
 
     def _collect_status(self) -> None:
+        if self.network_manager is None:
+            try:
+                self.network_manager = NetworkManagerController()
+            except (NetworkError, GLib.Error):
+                pass
+
         snapshot: dict[str, object | None] = {}
         readers = {
             "wifi": self.services.wifi_enabled,
@@ -1287,16 +1737,22 @@ class MistShell(Gtk.Application):
             "battery": self.services.battery_status,
             "brightness": self.services.brightness_status,
             "audio": self.services.audio_status,
+            "microphone": self.services.microphone_status,
             "notifications": self.services.notifications_do_not_disturb,
         }
         if self.network_manager is not None:
             readers["ethernet"] = self.network_manager.ethernet_status
+            readers["wifi_connection"] = self.network_manager.wifi_connection_status
         for key, reader in readers.items():
             try:
                 snapshot[key] = reader()
-            except (ServiceUnavailable, GLib.Error, OSError) as exc:
+            except (ServiceUnavailable, NetworkError, GLib.Error, OSError, TypeError, ValueError) as exc:
                 snapshot[key] = None
                 snapshot[f"{key}_error"] = str(exc)
+                if key in {"ethernet", "wifi_connection"} and isinstance(
+                    exc, (NetworkError, GLib.Error)
+                ):
+                    self.network_manager = None
         GLib.idle_add(self._apply_status, snapshot)
 
     def _apply_status(self, snapshot: dict[str, object | None]) -> bool:
@@ -1304,7 +1760,14 @@ class MistShell(Gtk.Application):
         self._refreshing = False
 
         wifi = snapshot.get("wifi")
-        self._set_status("wifi", "On" if wifi is True else "Off" if wifi is False else "Unavailable")
+        wifi_connection = snapshot.get("wifi_connection")
+        if wifi is True:
+            wifi_status = wifi_connection if isinstance(wifi_connection, str) else "On"
+        elif wifi is False:
+            wifi_status = "Off"
+        else:
+            wifi_status = "Unavailable"
+        self._set_status("wifi", wifi_status)
         self._set_button("wifi", "Turn off" if wifi is True else "Turn on", isinstance(wifi, bool))
 
         dnd_enabled = snapshot.get("notifications")
@@ -1371,6 +1834,16 @@ class MistShell(Gtk.Application):
         else:
             self._set_status("audio", "Unavailable")
             self._set_button("audio", "Mute", False)
+
+        microphone = snapshot.get("microphone")
+        if isinstance(microphone, AudioStatus):
+            self._set_status(
+                "microphone", f"{'Muted · ' if microphone.muted else ''}{microphone.percent}%"
+            )
+            self._set_button("microphone", "Unmute" if microphone.muted else "Mute", True)
+        else:
+            self._set_status("microphone", "Unavailable")
+            self._set_button("microphone", "Mute", False)
 
         if self.error_label is not None and self.error_label.get_text().startswith("Could not"):
             self.error_label.set_text("")

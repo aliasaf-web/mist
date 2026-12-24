@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 import os
 import re
 import shutil
@@ -135,33 +136,44 @@ class SystemServices:
         except GLib.Error as exc:
             raise ServiceUnavailable(str(exc)) from exc
 
+        adapter_paths: list[str] = []
+        powered_states: list[bool] = []
         for object_path, interfaces in objects.items():
             adapter = interfaces.get("org.bluez.Adapter1")
-            if adapter is not None:
-                self._bluetooth_adapter_path = object_path
-                powered = adapter.get("Powered")
-                if powered is None:
-                    break
-                return bool(powered.unpack() if isinstance(powered, GLib.Variant) else powered)
-        raise ServiceUnavailable("No Bluetooth adapter is available")
+            if adapter is None:
+                continue
+            powered = adapter.get("Powered")
+            if powered is None:
+                continue
+            adapter_paths.append(object_path)
+            powered_states.append(
+                bool(powered.unpack() if isinstance(powered, GLib.Variant) else powered)
+            )
+        if not adapter_paths:
+            raise ServiceUnavailable("No Bluetooth adapter is available")
+        self._bluetooth_adapter_paths = adapter_paths
+        return any(powered_states)
 
     def set_bluetooth_enabled(self, enabled: bool) -> None:
-        self.bluetooth_enabled()  # Refresh and validate the adapter path.
-        self._set_property(
-            "org.bluez",
-            self._bluetooth_adapter_path,
-            "org.bluez.Adapter1",
-            "Powered",
-            GLib.Variant("b", enabled),
-        )
+        self.bluetooth_enabled()  # Refresh and validate every adapter path.
+        for adapter_path in self._bluetooth_adapter_paths:
+            self._set_property(
+                "org.bluez",
+                adapter_path,
+                "org.bluez.Adapter1",
+                "Powered",
+                GLib.Variant("b", enabled),
+            )
 
     @staticmethod
-    def set_keyboard_layout(layout: str, variant: str = "") -> None:
+    def set_keyboard_layout(
+        layout: str, variant: str = "", options: list[str] | None = None
+    ) -> None:
         binary = shutil.which("labwc")
         if not binary:
             raise ServiceUnavailable("labwc is not installed")
         try:
-            save_layout(layout, variant=variant)
+            save_layout(layout, variant=variant, options=options)
         except (KeyboardLayoutError, ValueError) as exc:
             raise ServiceUnavailable(str(exc)) from exc
         try:
@@ -175,7 +187,8 @@ class SystemServices:
             )
         except (OSError, subprocess.SubprocessError) as exc:
             raise ServiceUnavailable(
-                "Layout saved, but labwc could not reload it. Log out and back in to apply the change."
+                "Keyboard settings were saved, but labwc could not reload them. "
+                "Log out and back in to apply the change."
             ) from exc
 
     def notifications_do_not_disturb(self) -> bool:
@@ -237,6 +250,36 @@ class SystemServices:
         except (OSError, subprocess.SubprocessError) as exc:
             raise ServiceUnavailable(str(exc)) from exc
 
+    @staticmethod
+    def open_updates_terminal() -> None:
+        """Open an interactive Debian update flow; apt still asks before upgrading."""
+        binary = shutil.which("foot", path="/usr/bin:/bin")
+        if not binary:
+            raise ServiceUnavailable("The foot terminal is not installed")
+        if not shutil.which("sudo", path="/usr/bin:/bin"):
+            raise ServiceUnavailable(
+                "sudo is not installed; use an administrator-approved update method instead"
+            )
+        script = (
+            "sudo apt update && sudo apt upgrade; "
+            "result=$?; "
+            "printf '\\nUpdate command finished with status %s.\\n' \"$result\"; "
+            "printf 'Press Enter to close this terminal...'; "
+            "IFS= read -r _ || true; "
+            "exit \"$result\""
+        )
+        try:
+            subprocess.Popen(
+                [binary, "-e", "sh", "-c", script],
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                start_new_session=True,
+                env={**os.environ, "PATH": "/usr/bin:/bin"},
+            )
+        except (OSError, subprocess.SubprocessError) as exc:
+            raise ServiceUnavailable(str(exc)) from exc
+
     def battery_status(self) -> BatteryStatus | None:
         path = "/org/freedesktop/UPower/devices/DisplayDevice"
         try:
@@ -251,6 +294,8 @@ class SystemServices:
             state_value = int(
                 self._property("org.freedesktop.UPower", path, "org.freedesktop.UPower.Device", "State")
             )
+            if not math.isfinite(percentage):
+                raise ValueError("Battery percentage is not finite")
         except (TypeError, ValueError) as exc:
             raise ServiceUnavailable("Battery status could not be read") from exc
 
@@ -302,12 +347,21 @@ class SystemServices:
         return result.stdout.strip()
 
     def audio_status(self) -> AudioStatus:
-        output = self._run_wpctl("get-volume", "@DEFAULT_AUDIO_SINK@")
+        return self._audio_status_for("@DEFAULT_AUDIO_SINK@", "Default audio output")
+
+    def microphone_status(self) -> AudioStatus:
+        return self._audio_status_for("@DEFAULT_AUDIO_SOURCE@", "Default microphone input")
+
+    def _audio_status_for(self, target: str, description: str) -> AudioStatus:
+        output = self._run_wpctl("get-volume", target)
         match = re.search(r"Volume:\s*([0-9]+(?:\.[0-9]+)?)", output)
         if not match:
-            raise ServiceUnavailable("Default audio output is not available")
-        percent = round(float(match.group(1)) * 100)
-        return AudioStatus(percent=max(0, min(150, percent)), muted="[MUTED]" in output)
+            raise ServiceUnavailable(f"{description} is not available")
+        volume = float(match.group(1))
+        if not math.isfinite(volume):
+            raise ServiceUnavailable(f"{description} returned an invalid volume")
+        percent = round(max(0.0, min(1.5, volume)) * 100)
+        return AudioStatus(percent=percent, muted="[MUTED]" in output)
 
     def adjust_volume(self, amount: int) -> None:
         if amount not in (-5, 5):
@@ -317,6 +371,9 @@ class SystemServices:
 
     def toggle_mute(self) -> None:
         self._run_wpctl("set-mute", "@DEFAULT_AUDIO_SINK@", "toggle")
+
+    def toggle_microphone_mute(self) -> None:
+        self._run_wpctl("set-mute", "@DEFAULT_AUDIO_SOURCE@", "toggle")
 
     @staticmethod
     def session_action(action: str) -> None:
@@ -372,5 +429,3 @@ class SystemServices:
         except (OSError, subprocess.SubprocessError) as exc:
             raise ServiceUnavailable(str(exc)) from exc
         return result.stdout.strip()
-
-    _bluetooth_adapter_path = "/org/bluez/hci0"

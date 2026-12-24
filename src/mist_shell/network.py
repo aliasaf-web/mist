@@ -31,6 +31,7 @@ class WifiNetwork:
     security_type: str = "wpa-psk"
     eap_method: str = "peap"
     phase2_auth: str = "mschapv2"
+    raw_ssid: bytes | None = None
 
 
 @dataclass(frozen=True)
@@ -46,6 +47,15 @@ class EthernetInterface:
     state: str
 
 
+def _display_ssid(raw_ssid: bytes) -> str:
+    """Decode an SSID for labels while escaping control and bidirectional characters."""
+    decoded = raw_ssid.decode("utf-8", errors="replace")
+    return "".join(
+        character if character.isprintable() else f"\\u{ord(character):04x}"
+        for character in decoded
+    )
+
+
 class NetworkManagerController:
     """Connect to Wi-Fi using libnm and its supported asynchronous API."""
 
@@ -56,7 +66,28 @@ class NetworkManagerController:
             raise NetworkError(str(exc)) from exc
 
     def _wifi_devices(self):
-        return [device for device in self.client.get_devices() if int(device.get_device_type()) == 2]
+        return [device for device in (self.client.get_devices() or []) if int(device.get_device_type()) == 2]
+
+    def wifi_connection_status(self) -> str:
+        devices = self._wifi_devices()
+        if not devices:
+            raise NetworkError("No Wi-Fi adapter is available")
+
+        connecting = False
+        for device in devices:
+            state = int(device.get_state())
+            if state == 100:  # NM_DEVICE_STATE_ACTIVATED
+                active_ap = device.get_active_access_point()
+                if active_ap is not None:
+                    ssid = active_ap.get_ssid()
+                    if ssid is not None:
+                        name = _display_ssid(bytes(ssid.get_data()))
+                        if name:
+                            return f"Connected · {name}"
+                return "Connected"
+            if state in {40, 50, 60, 70, 80, 90}:
+                connecting = True
+        return "Connecting" if connecting else "Not connected"
 
     def first_wifi_device_path(self) -> str:
         devices = self._wifi_devices()
@@ -86,7 +117,7 @@ class NetworkManagerController:
         if not devices:
             raise NetworkError("No Wi-Fi adapter is available")
 
-        strongest: dict[str, WifiNetwork] = {}
+        strongest: dict[tuple[bytes, str], WifiNetwork] = {}
         for device in devices:
             active_ap = device.get_active_access_point()
             active_path = active_ap.get_path() if active_ap is not None else None
@@ -94,10 +125,10 @@ class NetworkManagerController:
                 ssid_bytes = ap.get_ssid()
                 if ssid_bytes is None:
                     continue
-                raw_ssid = ssid_bytes.get_data()
+                raw_ssid = bytes(ssid_bytes.get_data())
                 if not raw_ssid:
                     continue
-                ssid = bytes(raw_ssid).decode("utf-8", errors="replace")
+                ssid = _display_ssid(raw_ssid)
                 if not ssid:
                     continue
                 flags = int(ap.get_flags())
@@ -130,18 +161,29 @@ class NetworkManagerController:
                     access_point_path=ap.get_path(),
                     device_path=device.get_path(),
                     security_type=security_type,
+                    raw_ssid=raw_ssid,
                 )
-                previous = strongest.get(ssid)
+                security_key = network.security_type if network.secure else "open"
+                network_key = (raw_ssid, security_key)
+                previous = strongest.get(network_key)
                 score = (network.active, network.supported, network.signal)
                 previous_score = (
                     (previous.active, previous.supported, previous.signal) if previous is not None else None
                 )
                 if previous_score is None or score > previous_score:
-                    strongest[ssid] = network
-        return sorted(strongest.values(), key=lambda item: (not item.active, -item.signal, item.ssid.casefold()))
+                    strongest[network_key] = network
+        return sorted(
+            strongest.values(),
+            key=lambda item: (
+                not item.active,
+                -item.signal,
+                item.ssid.casefold(),
+                item.security_type,
+            ),
+        )
 
     def _find_saved_profile(self, network: WifiNetwork):
-        wanted_ssid = network.ssid.encode("utf-8")
+        wanted_ssid = network.raw_ssid or network.ssid.encode("utf-8")
         accepted_keys = {
             "wpa-psk": {"wpa-psk", "sae"},
             "sae": {"wpa-psk", "sae"},
@@ -180,7 +222,7 @@ class NetworkManagerController:
             saved_networks.append(SavedWifiConnection(
                 uuid=setting_connection.get_uuid(),
                 connection_id=setting_connection.get_id() or "Saved Wi-Fi",
-                ssid=raw_ssid.decode("utf-8", errors="replace"),
+                ssid=_display_ssid(raw_ssid),
             ))
         return sorted(saved_networks, key=lambda item: item.ssid.casefold())
 
@@ -254,6 +296,20 @@ class NetworkManagerController:
         if not pending:
             schedule_finish()
 
+    @staticmethod
+    def _certificate_uri(path: str, label: str, required: bool = True):
+        if not path.strip():
+            if required:
+                raise ValueError(f"Choose a {label} file.")
+            return None
+        try:
+            resolved = Path(path).expanduser().resolve(strict=True)
+            if not resolved.is_file() or not os.access(resolved, os.R_OK):
+                raise OSError("not a readable file")
+        except (OSError, RuntimeError, ValueError) as exc:
+            raise ValueError(f"Choose a readable {label} file: {exc}") from exc
+        return GLib.Bytes.new(resolved.as_uri().encode("utf-8") + b"\0")
+
     def connect_async(
         self,
         network: WifiNetwork,
@@ -261,12 +317,14 @@ class NetworkManagerController:
         callback: Callable[[str | None], None],
         identity: str = "",
         ca_certificate_path: str = "",
+        client_certificate_path: str = "",
+        private_key_path: str = "",
     ) -> None:
         supported_modes = {"wpa-psk", "sae", "wpa-eap"}
         if not network.supported or (network.secure and network.security_type not in supported_modes):
             callback("This network uses a security mode Mist does not support.")
             return
-        ssid_bytes = network.ssid.encode("utf-8")
+        ssid_bytes = network.raw_ssid or network.ssid.encode("utf-8")
         if not 1 <= len(ssid_bytes) <= 32:
             callback("The network name must be between 1 and 32 UTF-8 bytes.")
             return
@@ -279,7 +337,13 @@ class NetworkManagerController:
 
         # Saved secrets stay under NetworkManager control. Allow a user to
         # reconnect without re-entering credentials or the CA certificate.
-        if not password and not identity and not ca_certificate_path:
+        if (
+            not password
+            and not identity
+            and not ca_certificate_path
+            and not client_certificate_path
+            and not private_key_path
+        ):
             saved = self._find_saved_profile(network)
             if saved is not None:
                 try:
@@ -297,6 +361,8 @@ class NetworkManagerController:
 
         password_bytes = password.encode("utf-8")
         ca_certificate = None
+        client_certificate = None
+        private_key = None
         if network.secure and network.security_type == "sae":
             if not 1 <= len(password_bytes) <= 63:
                 callback("The WPA3 password must be between 1 and 63 UTF-8 bytes.")
@@ -309,23 +375,34 @@ class NetworkManagerController:
                 callback("The Wi-Fi password must be 8–63 characters, or a 64-digit hexadecimal key.")
                 return
         elif network.secure and network.security_type == "wpa-eap":
-            allowed_phase2 = {"peap": {"mschapv2"}, "ttls": {"pap", "mschapv2"}}
+            allowed_phase2 = {
+                "peap": {"mschapv2"},
+                "ttls": {"pap", "mschapv2"},
+                "tls": {""},
+            }
             if network.eap_method not in allowed_phase2 or network.phase2_auth not in allowed_phase2[network.eap_method]:
                 callback("This enterprise authentication method is not supported.")
                 return
             if not identity.strip():
                 callback("An enterprise username is required.")
                 return
-            if not password_bytes or len(password_bytes) > 4096:
+            if network.eap_method == "tls":
+                if len(password_bytes) > 4096:
+                    callback("The private-key passphrase is too long.")
+            elif not password_bytes or len(password_bytes) > 4096:
                 callback("An enterprise password is required.")
                 return
             try:
-                ca_path = Path(ca_certificate_path).expanduser().resolve(strict=True)
-                if not ca_path.is_file() or not os.access(ca_path, os.R_OK):
-                    raise OSError("not a readable file")
-                ca_certificate = GLib.Bytes.new(ca_path.as_uri().encode("utf-8") + b"\0")
+                ca_certificate = self._certificate_uri(
+                    ca_certificate_path, "CA certificate", required=True
+                )
+                if network.eap_method == "tls":
+                    client_certificate = self._certificate_uri(
+                        client_certificate_path, "client certificate", required=True
+                    )
+                    private_key = self._certificate_uri(private_key_path, "private key", required=True)
             except (OSError, RuntimeError, ValueError) as exc:
-                callback(f"Choose a readable CA certificate file to validate the network server: {exc}")
+                callback(str(exc))
                 return
 
         wanted_ssid = ssid_bytes
@@ -353,9 +430,15 @@ class NetworkManagerController:
                 security_8021x = NM.Setting8021x.new()
                 security_8021x.set_property("eap", [network.eap_method])
                 security_8021x.set_property("identity", identity.strip())
-                security_8021x.set_property("password", password)
-                security_8021x.set_property("phase2-auth", network.phase2_auth)
                 security_8021x.set_property("ca-cert", ca_certificate)
+                if network.eap_method == "tls":
+                    security_8021x.set_property("client-cert", client_certificate)
+                    security_8021x.set_property("private-key", private_key)
+                    if password:
+                        security_8021x.set_property("private-key-password", password)
+                else:
+                    security_8021x.set_property("password", password)
+                    security_8021x.set_property("phase2-auth", network.phase2_auth)
                 connection.add_setting(security_8021x)
             else:
                 security.set_property("psk", password)
