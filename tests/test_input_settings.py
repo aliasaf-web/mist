@@ -27,8 +27,10 @@ class TouchpadSettingsTests(unittest.TestCase):
     def tearDown(self):
         self.temp.cleanup()
 
-    def test_missing_config_uses_hardware_defaults(self):
+    def test_missing_config_uses_hardware_defaults_without_creating_a_file(self):
         self.assertEqual(current_touchpad_settings(self.config_home), TouchpadSettings())
+        save_touchpad_settings(TouchpadSettings(), self.config_home)
+        self.assertFalse(self.rc_file.exists())
 
     def test_writes_supported_overrides_to_a_new_labwc_config(self):
         settings = TouchpadSettings(tap=True, natural_scroll=False, disable_while_typing=True)
@@ -47,11 +49,12 @@ class TouchpadSettingsTests(unittest.TestCase):
         self.config_dir.mkdir()
         self.rc_file.write_text(
             "<?xml version='1.0'?>\n"
+            "<!-- keep prolog comment -->\n<?mist keep-user-pi?>\n"
             "<labwc_config>\n"
             "  <!-- keep this user note -->\n"
             "  <keyboard><numlock>on</numlock></keyboard>\n"
             "  <libinput><device category='non-touch'><naturalScroll>yes</naturalScroll></device></libinput>\n"
-            "</labwc_config>\n",
+            "</labwc_config>\n<!-- keep trailing comment -->\n",
             encoding="utf-8",
         )
         self.rc_file.chmod(0o640)
@@ -62,7 +65,11 @@ class TouchpadSettingsTests(unittest.TestCase):
         self.assertEqual(root.findtext("./keyboard/numlock"), "on")
         self.assertIsNotNone(root.find("./libinput/device[@category='non-touch']/naturalScroll"))
         self.assertEqual(root.findtext("./libinput/device[@category='touchpad']/tap"), "no")
-        self.assertIn("keep this user note", self.rc_file.read_text(encoding="utf-8"))
+        updated_xml = self.rc_file.read_text(encoding="utf-8")
+        self.assertIn("keep this user note", updated_xml)
+        self.assertIn("keep prolog comment", updated_xml)
+        self.assertIn("<?mist keep-user-pi?>", updated_xml)
+        self.assertIn("keep trailing comment", updated_xml)
         self.assertEqual(self.rc_file.stat().st_mode & 0o777, 0o640)
 
     def test_default_choices_remove_only_mist_supported_touchpad_values(self):

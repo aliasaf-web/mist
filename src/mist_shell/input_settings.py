@@ -39,12 +39,53 @@ def _environment_file(config_home: Path | None = None) -> Path:
     return _config_home(config_home) / "labwc" / "rc.xml"
 
 
-def _parse_tree(path: Path) -> ET.ElementTree:
+def _parse_tree(path: Path) -> tuple[ET.ElementTree, list[str], list[str]]:
     parser = ET.XMLParser(target=ET.TreeBuilder(insert_comments=True, insert_pis=True))
     try:
-        return ET.parse(path, parser=parser)
+        content = path.read_bytes()
+        root = ET.fromstring(content, parser=parser)
+        pull = ET.XMLPullParser(events=("start", "end", "comment", "pi"))
+        pull.feed(content)
+        pull.close()
+        before_root: list[str] = []
+        after_root: list[str] = []
+        depth = 0
+        seen_root = False
+        root_ended = False
+        for event, node in pull.read_events():
+            if event == "start":
+                seen_root = True
+                depth += 1
+            elif event == "end":
+                depth -= 1
+                root_ended = seen_root and depth == 0
+            elif event in {"comment", "pi"}:
+                serialized = ET.tostring(node, encoding="unicode")
+                if not seen_root:
+                    before_root.append(serialized)
+                elif root_ended:
+                    after_root.append(serialized)
+        return ET.ElementTree(root), before_root, after_root
     except (OSError, ET.ParseError) as exc:
         raise InputSettingsError(f"Could not read labwc configuration: {exc}") from exc
+
+
+def _serialize_tree(
+    tree: ET.ElementTree,
+    before_root: list[str],
+    after_root: list[str],
+) -> bytes:
+    serialized = ET.tostring(tree.getroot(), encoding="utf-8", xml_declaration=True)
+    declaration, body = serialized.split(b"\n", 1)
+    prefix = "\n".join(before_root).encode("utf-8")
+    suffix = "\n".join(after_root).encode("utf-8")
+    content = declaration + b"\n"
+    if prefix:
+        content += prefix + b"\n"
+    content += body.rstrip() + b"\n"
+    if suffix:
+        content += suffix + b"\n"
+    return content
 
 
 def _touchpad_profile(root: ET.Element) -> ET.Element | None:
@@ -66,7 +107,8 @@ def current_touchpad_settings(config_home: Path | None = None) -> TouchpadSettin
         raise InputSettingsError("Refusing to read a symlinked labwc rc.xml")
     if not path.exists():
         return TouchpadSettings()
-    root = _parse_tree(path).getroot()
+    tree, _before_root, _after_root = _parse_tree(path)
+    root = tree.getroot()
     profile = _touchpad_profile(root)
     if profile is None:
         return TouchpadSettings()
@@ -108,10 +150,11 @@ def save_touchpad_settings(
         return
 
     if existed:
-        tree = _parse_tree(path)
+        tree, before_root, after_root = _parse_tree(path)
         mode = stat.S_IMODE(path.stat().st_mode)
     else:
         tree = ET.ElementTree(ET.Element("labwc_config"))
+        before_root, after_root = [], []
         mode = 0o600
     root = tree.getroot()
     libinput_sections = root.findall("libinput")
@@ -156,7 +199,7 @@ def save_touchpad_settings(
     try:
         directory.mkdir(mode=0o700, parents=True, exist_ok=True)
         ET.indent(tree, space="  ")
-        content = ET.tostring(root, encoding="utf-8", xml_declaration=True)
+        content = _serialize_tree(tree, before_root, after_root)
         descriptor, temporary_path = tempfile.mkstemp(prefix=".mist-rc-", dir=directory)
         try:
             os.fchmod(descriptor, mode)
