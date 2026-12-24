@@ -10,6 +10,7 @@ import subprocess
 from dataclasses import dataclass
 from typing import Any
 
+from mist_shell.input_settings import InputSettingsError, TouchpadSettings, save_touchpad_settings
 from mist_shell.keyboard import KeyboardLayoutError, save_keyboard_model, save_layout
 
 import gi
@@ -176,7 +177,7 @@ class SystemServices:
             save_layout(layout, variant=variant, options=options)
         except (KeyboardLayoutError, ValueError) as exc:
             raise ServiceUnavailable(str(exc)) from exc
-        SystemServices._reconfigure_keyboard(binary)
+        SystemServices._reconfigure_labwc(binary)
 
     @staticmethod
     def set_keyboard_model(model: str) -> None:
@@ -187,10 +188,21 @@ class SystemServices:
             save_keyboard_model(model)
         except (KeyboardLayoutError, ValueError) as exc:
             raise ServiceUnavailable(str(exc)) from exc
-        SystemServices._reconfigure_keyboard(binary)
+        SystemServices._reconfigure_labwc(binary)
 
     @staticmethod
-    def _reconfigure_keyboard(binary: str) -> None:
+    def set_touchpad_settings(settings: TouchpadSettings) -> None:
+        binary = shutil.which("labwc")
+        if not binary:
+            raise ServiceUnavailable("labwc is not installed")
+        try:
+            save_touchpad_settings(settings)
+        except (InputSettingsError, ValueError) as exc:
+            raise ServiceUnavailable(str(exc)) from exc
+        SystemServices._reconfigure_labwc(binary)
+
+    @staticmethod
+    def _reconfigure_labwc(binary: str) -> None:
         try:
             subprocess.run(
                 [binary, "--reconfigure"],
@@ -202,7 +214,7 @@ class SystemServices:
             )
         except (OSError, subprocess.SubprocessError) as exc:
             raise ServiceUnavailable(
-                "Keyboard settings were saved, but labwc could not reload them. "
+                "Input settings were saved, but labwc could not reload them. "
                 "Log out and back in to apply the change."
             ) from exc
 

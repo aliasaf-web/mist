@@ -31,6 +31,7 @@ except (ImportError, ValueError, OSError) as exc:
     raise SystemExit(1) from exc
 
 from mist_shell.doctor import Finding, package_update_finding
+from mist_shell.input_settings import InputSettingsError, TouchpadSettings, current_touchpad_settings
 from mist_shell.applications import (
     application_description,
     application_display_name,
@@ -113,6 +114,8 @@ class MistShell(Gtk.Application):
         self.keyboard_model_search: Gtk.SearchEntry | None = None
         self.keyboard_model_list: Gtk.ListBox | None = None
         self.keyboard_model_rows: dict[Gtk.ListBoxRow, KeyboardModel] = {}
+        self.touchpad_dialog: Gtk.Dialog | None = None
+        self.touchpad_dropdowns: dict[str, Gtk.DropDown] = {}
         self.wifi_dialog: Gtk.Dialog | None = None
         self.saved_wifi_dialog: Gtk.Dialog | None = None
         self.saved_wifi_list: Gtk.ListBox | None = None
@@ -769,6 +772,92 @@ class MistShell(Gtk.Application):
         model_button.connect("clicked", self._open_keyboard_model_dialog)
         model_row.append(model_button)
         parent.append(model_row)
+
+        touchpad_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        touchpad_label = Gtk.Label(label="Touchpad")
+        touchpad_label.set_xalign(0)
+        touchpad_label.set_hexpand(True)
+        touchpad_label.add_css_class("status-name")
+        touchpad_row.append(touchpad_label)
+        touchpad_button = Gtk.Button(label="Settings")
+        touchpad_button.set_tooltip_text("Configure tap, scrolling, and disable-while-typing where supported")
+        touchpad_button.add_css_class("small-button")
+        touchpad_button.connect("clicked", self._open_touchpad_settings)
+        touchpad_row.append(touchpad_button)
+        parent.append(touchpad_row)
+
+    def _open_touchpad_settings(self, _button: Gtk.Button) -> None:
+        if self.touchpad_dialog is not None:
+            self.touchpad_dialog.present()
+            return
+        try:
+            current = current_touchpad_settings()
+        except InputSettingsError as exc:
+            if self.error_label is not None:
+                self.error_label.set_text(str(exc))
+            return
+
+        dialog = Gtk.Dialog(title="Touchpad settings", transient_for=self.quick_panel, modal=True)
+        self._apply_window_accessibility(dialog)
+        dialog.set_default_size(420, 300)
+        content = dialog.get_content_area()
+        content.set_spacing(12)
+        content.set_margin_top(18)
+        content.set_margin_bottom(18)
+        content.set_margin_start(18)
+        content.set_margin_end(18)
+        note = Gtk.Label(
+            label="Choose device defaults or override tap-to-click, natural scrolling, and disable-while-typing. Unsupported hardware may ignore an option."
+        )
+        note.set_wrap(True)
+        note.set_xalign(0)
+        note.add_css_class("muted")
+        content.append(note)
+
+        self.touchpad_dropdowns = {}
+        values = {
+            "tap": ("Tap to click", current.tap),
+            "natural_scroll": ("Natural scrolling", current.natural_scroll),
+            "disable_while_typing": ("Disable while typing", current.disable_while_typing),
+        }
+        for key, (title, value) in values.items():
+            row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+            label = Gtk.Label(label=title)
+            label.set_xalign(0)
+            label.set_hexpand(True)
+            row.append(label)
+            dropdown = Gtk.DropDown.new_from_strings(["Use device default", "On", "Off"])
+            dropdown.set_selected(0 if value is None else 1 if value else 2)
+            row.append(dropdown)
+            content.append(row)
+            self.touchpad_dropdowns[key] = dropdown
+
+        dialog.add_button("Cancel", Gtk.ResponseType.CANCEL)
+        dialog.add_button("Apply", Gtk.ResponseType.ACCEPT)
+        dialog.connect("response", self._touchpad_settings_response)
+        dialog.connect("close-request", self._touchpad_dialog_closed)
+        self.touchpad_dialog = dialog
+        dialog.present()
+
+    def _touchpad_settings_response(self, dialog: Gtk.Dialog, response: int) -> None:
+        selected = {0: None, 1: True, 2: False}
+        settings = TouchpadSettings(
+            tap=selected.get(self.touchpad_dropdowns["tap"].get_selected()),
+            natural_scroll=selected.get(self.touchpad_dropdowns["natural_scroll"].get_selected()),
+            disable_while_typing=selected.get(self.touchpad_dropdowns["disable_while_typing"].get_selected()),
+        )
+        dialog.close()
+        if response != Gtk.ResponseType.ACCEPT:
+            return
+        self._run_action(
+            lambda: self.services.set_touchpad_settings(settings),
+            success_message="Touchpad settings saved.",
+        )
+
+    def _touchpad_dialog_closed(self, _dialog: Gtk.Dialog) -> bool:
+        self.touchpad_dialog = None
+        self.touchpad_dropdowns = {}
+        return False
 
     def _append_maintenance_tools(self, parent: Gtk.Box) -> None:
         row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)

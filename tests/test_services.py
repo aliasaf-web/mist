@@ -122,6 +122,18 @@ class SystemUtilityTests(unittest.TestCase):
         self.assertTrue(kwargs["check"])
         self.assertEqual(kwargs["timeout"], 4)
 
+    def test_touchpad_settings_save_and_reconfigure_labwc_without_a_shell(self):
+        settings = self.services_module.TouchpadSettings(tap=True, natural_scroll=False)
+        with (
+            patch.object(self.services_module.shutil, "which", return_value="/usr/bin/labwc"),
+            patch.object(self.services_module, "save_touchpad_settings") as save,
+            patch.object(self.services_module.subprocess, "run") as run,
+        ):
+            self.services_module.SystemServices.set_touchpad_settings(settings)
+        save.assert_called_once_with(settings)
+        self.assertEqual(run.call_args.args[0], ["/usr/bin/labwc", "--reconfigure"])
+        self.assertTrue(run.call_args.kwargs["check"])
+
     def test_keyboard_model_saves_and_reconfigures_labwc_without_a_shell(self):
         with (
             patch.object(self.services_module.shutil, "which", return_value="/usr/bin/labwc"),
