@@ -230,6 +230,15 @@ class SessionPackagingTests(unittest.TestCase):
         self.assertIn('return f"Connected · {name}"', network)
         self.assertIn('return "Connecting" if connecting else "Not connected"', network)
 
+    def test_output_volume_slider_is_bounded_and_reads_live_status(self):
+        shell = (ROOT / "src/mist_shell/main.py").read_text()
+        services = (ROOT / "src/mist_shell/services.py").read_text()
+        self.assertIn("Gtk.Orientation.HORIZONTAL, 0.0, 150.0, 1.0", shell)
+        self.assertIn("self.services.set_volume(percent)", shell)
+        self.assertIn("self.services.audio_status", shell)
+        self.assertIn("0 <= percent <= 150", services)
+        self.assertIn('"@DEFAULT_AUDIO_SINK@"', services)
+
     def test_microphone_mute_is_visible_and_reads_real_default_source(self):
         shell = (ROOT / "src/mist_shell/main.py").read_text()
         services = (ROOT / "src/mist_shell/services.py").read_text()

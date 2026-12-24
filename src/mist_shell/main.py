@@ -73,6 +73,9 @@ class MistShell(Gtk.Application):
         self.brightness_scale: Gtk.Scale | None = None
         self.brightness_handler_id: int | None = None
         self.brightness_timer_id = 0
+        self.audio_scale: Gtk.Scale | None = None
+        self.audio_handler_id: int | None = None
+        self.audio_timer_id = 0
         self.large_text_enabled = load_large_text()
         self.clock_24_hour = load_clock_24_hour()
         self.high_contrast_enabled = load_high_contrast()
@@ -1594,9 +1597,10 @@ class MistShell(Gtk.Application):
         return GLib.SOURCE_REMOVE
 
     def _append_audio_row(self, parent: Gtk.Box) -> None:
-        row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
-        row.add_css_class("status-row")
+        section = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+        section.add_css_class("status-row")
 
+        row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
         label = Gtk.Label(label="Sound")
         label.set_xalign(0)
         label.set_hexpand(True)
@@ -1609,19 +1613,36 @@ class MistShell(Gtk.Application):
         self.status_labels["audio"] = state
         row.append(state)
 
-        for title, amount in (("−", -5), ("+", 5)):
-            button = Gtk.Button(label=title)
-            button.set_tooltip_text("Change volume by five percent")
-            button.add_css_class("small-button")
-            button.connect("clicked", self._adjust_volume, amount)
-            row.append(button)
-
         mute_button = Gtk.Button(label="Mute")
         mute_button.add_css_class("small-button")
         mute_button.connect("clicked", self._toggle_mute)
         self.action_buttons["audio"] = mute_button
         row.append(mute_button)
-        parent.append(row)
+        section.append(row)
+
+        self.audio_scale = Gtk.Scale.new_with_range(
+            Gtk.Orientation.HORIZONTAL, 0.0, 150.0, 1.0
+        )
+        self.audio_scale.set_draw_value(False)
+        self.audio_scale.set_sensitive(False)
+        self.audio_scale.set_tooltip_text("Set output volume from 0 to 150 percent")
+        self.audio_handler_id = self.audio_scale.connect("value-changed", self._audio_changed)
+        section.append(self.audio_scale)
+        parent.append(section)
+
+    def _audio_changed(self, scale: Gtk.Scale) -> None:
+        percent = round(scale.get_value())
+        audio_label = self.status_labels.get("audio")
+        if audio_label is not None:
+            audio_label.set_text(f"Setting {percent}%…")
+        if self.audio_timer_id:
+            GLib.source_remove(self.audio_timer_id)
+        self.audio_timer_id = GLib.timeout_add(180, self._apply_audio_volume, percent)
+
+    def _apply_audio_volume(self, percent: int) -> bool:
+        self.audio_timer_id = 0
+        self._run_action(lambda: self.services.set_volume(percent))
+        return GLib.SOURCE_REMOVE
 
     def _append_microphone_row(self, parent: Gtk.Box) -> None:
         row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
@@ -1706,9 +1727,6 @@ class MistShell(Gtk.Application):
             return
         setter = self.services.set_wifi_enabled if key == "wifi" else self.services.set_bluetooth_enabled
         self._run_action(lambda: setter(not value))
-
-    def _adjust_volume(self, _button: Gtk.Button, amount: int) -> None:
-        self._run_action(lambda: self.services.adjust_volume(amount))
 
     def _toggle_mute(self, _button: Gtk.Button) -> None:
         self._run_action(self.services.toggle_mute)
@@ -1831,9 +1849,18 @@ class MistShell(Gtk.Application):
         if isinstance(audio, AudioStatus):
             self._set_status("audio", f"{'Muted · ' if audio.muted else ''}{audio.percent}%")
             self._set_button("audio", "Unmute" if audio.muted else "Mute", True)
+            if self.audio_scale is not None:
+                if self.audio_handler_id is not None:
+                    self.audio_scale.handler_block(self.audio_handler_id)
+                self.audio_scale.set_value(float(audio.percent))
+                if self.audio_handler_id is not None:
+                    self.audio_scale.handler_unblock(self.audio_handler_id)
+                self.audio_scale.set_sensitive(not self._action_running)
         else:
             self._set_status("audio", "Unavailable")
             self._set_button("audio", "Mute", False)
+            if self.audio_scale is not None:
+                self.audio_scale.set_sensitive(False)
 
         microphone = snapshot.get("microphone")
         if isinstance(microphone, AudioStatus):
@@ -1870,6 +1897,8 @@ class MistShell(Gtk.Application):
             self.dnd_toggle.set_sensitive(False)
         if self.brightness_scale is not None:
             self.brightness_scale.set_sensitive(False)
+        if self.audio_scale is not None:
+            self.audio_scale.set_sensitive(False)
 
         def worker() -> None:
             error = ""

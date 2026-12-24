@@ -255,6 +255,17 @@ class SystemUtilityTests(unittest.TestCase):
                 self.services_module.SystemServices.open_updates_terminal()
         popen.assert_not_called()
 
+    def test_volume_setter_is_bounded_and_caps_amplification(self):
+        with patch.object(self.services_module.SystemServices, "_run_wpctl") as run:
+            self.services_module.SystemServices().set_volume(123)
+        run.assert_called_once_with(
+            "set-volume", "--limit", "1.5", "@DEFAULT_AUDIO_SINK@", "123%"
+        )
+        for value in (-1, 151, True, 1.5):
+            with self.subTest(value=value):
+                with self.assertRaisesRegex(ValueError, "between 0 and 150"):
+                    self.services_module.SystemServices().set_volume(value)
+
     def test_audio_status_clamps_volume_and_reports_malformed_overflow(self):
         with patch.object(
             self.services_module.SystemServices,

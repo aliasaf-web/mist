@@ -363,11 +363,12 @@ class SystemServices:
         percent = round(max(0.0, min(1.5, volume)) * 100)
         return AudioStatus(percent=percent, muted="[MUTED]" in output)
 
-    def adjust_volume(self, amount: int) -> None:
-        if amount not in (-5, 5):
-            raise ValueError("Volume changes are limited to five percent")
-        sign = "+" if amount > 0 else "-"
-        self._run_wpctl("set-volume", "--limit", "1.5", "@DEFAULT_AUDIO_SINK@", f"5%{sign}")
+    def set_volume(self, percent: int) -> None:
+        if isinstance(percent, bool) or not isinstance(percent, int) or not 0 <= percent <= 150:
+            raise ValueError("Volume must be between 0 and 150 percent")
+        self._run_wpctl(
+            "set-volume", "--limit", "1.5", "@DEFAULT_AUDIO_SINK@", f"{percent}%"
+        )
 
     def toggle_mute(self) -> None:
         self._run_wpctl("set-mute", "@DEFAULT_AUDIO_SINK@", "toggle")
