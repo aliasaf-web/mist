@@ -122,6 +122,17 @@ class SystemUtilityTests(unittest.TestCase):
         self.assertTrue(kwargs["check"])
         self.assertEqual(kwargs["timeout"], 4)
 
+    def test_keyboard_model_saves_and_reconfigures_labwc_without_a_shell(self):
+        with (
+            patch.object(self.services_module.shutil, "which", return_value="/usr/bin/labwc"),
+            patch.object(self.services_module, "save_keyboard_model") as save,
+            patch.object(self.services_module.subprocess, "run") as run,
+        ):
+            self.services_module.SystemServices.set_keyboard_model("pc104")
+        save.assert_called_once_with("pc104")
+        self.assertEqual(run.call_args.args[0], ["/usr/bin/labwc", "--reconfigure"])
+        self.assertTrue(run.call_args.kwargs["check"])
+
     def test_keyboard_layout_rejects_missing_labwc(self):
         with (
             patch.object(self.services_module.shutil, "which", return_value=None),

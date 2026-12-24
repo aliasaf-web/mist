@@ -1,4 +1,4 @@
-"""Safe per-user keyboard layout and variant configuration for labwc."""
+"""Safe per-user XKB layout, option, and keyboard model configuration for labwc."""
 
 from __future__ import annotations
 
@@ -26,11 +26,42 @@ class KeyboardOption:
     name: str
 
 
+@dataclass(frozen=True)
+class KeyboardModel:
+    code: str
+    name: str
+
+
 _LAYOUT_LINE = re.compile(r"^\s*([a-zA-Z0-9_+-]+)\s+(.+?)\s*$")
 _VARIANT_LINE = re.compile(r"^\s*([a-zA-Z0-9_+-]+)\s+([a-zA-Z0-9_+-]+):\s+(.+?)\s*$")
 _OPTION_LINE = re.compile(r"^\s*([a-zA-Z0-9_+-]+:[a-zA-Z0-9_+-]+)\s+(.+?)\s*$")
-_ASSIGNMENT = re.compile(r"^\s*(XKB_DEFAULT_LAYOUT|XKB_DEFAULT_VARIANT|XKB_DEFAULT_OPTIONS)\s*=")
+_ASSIGNMENT = re.compile(
+    r"^\s*(XKB_DEFAULT_LAYOUT|XKB_DEFAULT_VARIANT|XKB_DEFAULT_OPTIONS|XKB_DEFAULT_MODEL)\s*="
+)
 _RULES_FILE = Path("/usr/share/X11/xkb/rules/evdev.lst")
+
+
+def available_models(rules_file: Path = _RULES_FILE) -> list[KeyboardModel]:
+    """Parse installed XKB keyboard models."""
+    models: list[KeyboardModel] = []
+    section = ""
+    try:
+        lines = rules_file.read_text(encoding="utf-8").splitlines()
+    except (OSError, UnicodeError) as exc:
+        raise KeyboardLayoutError(f"Could not read installed keyboard models: {exc}") from exc
+
+    for line in lines:
+        stripped = line.strip()
+        if stripped.startswith("!"):
+            section = stripped[1:].strip()
+            continue
+        if section == "model":
+            match = _LAYOUT_LINE.match(line)
+            if match:
+                models.append(KeyboardModel(match.group(1), match.group(2)))
+    if not models:
+        raise KeyboardLayoutError("No keyboard models were found in xkeyboard-config")
+    return models
 
 
 def available_layout_choices(rules_file: Path = _RULES_FILE) -> list[KeyboardLayout]:
@@ -130,6 +161,24 @@ def current_layout(config_home: Path | None = None) -> tuple[str, str]:
     )
 
 
+def current_keyboard_model(config_home: Path | None = None) -> str:
+    """Return the configured XKB keyboard model, defaulting to the common PC model."""
+    environment_file = _config_home(config_home) / "labwc" / "environment"
+    try:
+        lines = environment_file.read_text(encoding="utf-8").splitlines()
+    except FileNotFoundError:
+        return "pc105"
+    except (OSError, UnicodeError) as exc:
+        raise KeyboardLayoutError(f"Could not read labwc environment settings: {exc}") from exc
+
+    value = "pc105"
+    for line in lines:
+        match = _ASSIGNMENT.match(line)
+        if match and match.group(1) == "XKB_DEFAULT_MODEL":
+            value = line.split("=", 1)[1].strip()
+    return value.split(",", 1)[0]
+
+
 def current_options(config_home: Path | None = None) -> list[str]:
     """Return configured XKB options, preserving their order."""
     environment_file = _config_home(config_home) / "labwc" / "environment"
@@ -154,8 +203,9 @@ def save_layout(
     rules_file: Path = _RULES_FILE,
     variant: str = "",
     options: list[str] | None = None,
+    model: str | None = None,
 ) -> None:
-    """Persist one known layout/variant and optionally known XKB options."""
+    """Persist known layout, variant, options, and optional keyboard model."""
     choices = available_layout_choices(rules_file)
     if not isinstance(layout, str) or not isinstance(variant, str):
         raise ValueError("Choose a keyboard layout from the installed list")
@@ -167,6 +217,9 @@ def save_layout(
         available = {option.code for option in available_options(rules_file)}
         if len(set(options)) != len(options) or any(option not in available for option in options):
             raise ValueError("Choose keyboard options from the installed list")
+    if model is not None:
+        if not isinstance(model, str) or model not in {choice.code for choice in available_models(rules_file)}:
+            raise ValueError("Choose a keyboard model from the installed list")
 
     labwc_directory = _config_home(config_home) / "labwc"
     environment_file = labwc_directory / "environment"
@@ -183,6 +236,7 @@ def save_layout(
             "XKB_DEFAULT_LAYOUT": layout,
             "XKB_DEFAULT_VARIANT": variant,
             "XKB_DEFAULT_OPTIONS": None if options is None else ",".join(options),
+            "XKB_DEFAULT_MODEL": model,
         }
         seen: set[str] = set()
         updated: list[str] = []
@@ -229,3 +283,15 @@ def save_layout(
         if isinstance(exc, ValueError):
             raise
         raise KeyboardLayoutError(f"Could not save keyboard layout: {exc}") from exc
+
+
+def save_keyboard_model(
+    model: str,
+    config_home: Path | None = None,
+    rules_file: Path = _RULES_FILE,
+) -> None:
+    """Save a known keyboard model without changing the user's layout or options."""
+    if not isinstance(model, str) or model not in {choice.code for choice in available_models(rules_file)}:
+        raise ValueError("Choose a keyboard model from the installed list")
+    layout, variant = current_layout(config_home)
+    save_layout(layout, config_home, rules_file, variant=variant, model=model)

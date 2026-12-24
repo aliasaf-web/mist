@@ -10,7 +10,7 @@ import subprocess
 from dataclasses import dataclass
 from typing import Any
 
-from mist_shell.keyboard import KeyboardLayoutError, save_layout
+from mist_shell.keyboard import KeyboardLayoutError, save_keyboard_model, save_layout
 
 import gi
 
@@ -176,6 +176,21 @@ class SystemServices:
             save_layout(layout, variant=variant, options=options)
         except (KeyboardLayoutError, ValueError) as exc:
             raise ServiceUnavailable(str(exc)) from exc
+        SystemServices._reconfigure_keyboard(binary)
+
+    @staticmethod
+    def set_keyboard_model(model: str) -> None:
+        binary = shutil.which("labwc")
+        if not binary:
+            raise ServiceUnavailable("labwc is not installed")
+        try:
+            save_keyboard_model(model)
+        except (KeyboardLayoutError, ValueError) as exc:
+            raise ServiceUnavailable(str(exc)) from exc
+        SystemServices._reconfigure_keyboard(binary)
+
+    @staticmethod
+    def _reconfigure_keyboard(binary: str) -> None:
         try:
             subprocess.run(
                 [binary, "--reconfigure"],

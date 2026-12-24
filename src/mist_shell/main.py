@@ -40,6 +40,9 @@ from mist_shell.applications import (
 from mist_shell.keyboard import (
     KeyboardLayout,
     KeyboardLayoutError,
+    KeyboardModel,
+    available_models,
+    current_keyboard_model,
     KeyboardOption,
     available_layout_choices,
     available_options,
@@ -106,6 +109,10 @@ class MistShell(Gtk.Application):
         self.keyboard_options_dialog: Gtk.Dialog | None = None
         self.keyboard_options_search: Gtk.SearchEntry | None = None
         self.keyboard_options_rows: dict[Gtk.ListBoxRow, tuple[KeyboardOption, Gtk.CheckButton]] = {}
+        self.keyboard_model_dialog: Gtk.Dialog | None = None
+        self.keyboard_model_search: Gtk.SearchEntry | None = None
+        self.keyboard_model_list: Gtk.ListBox | None = None
+        self.keyboard_model_rows: dict[Gtk.ListBoxRow, KeyboardModel] = {}
         self.wifi_dialog: Gtk.Dialog | None = None
         self.saved_wifi_dialog: Gtk.Dialog | None = None
         self.saved_wifi_list: Gtk.ListBox | None = None
@@ -750,6 +757,19 @@ class MistShell(Gtk.Application):
         row.append(options_button)
         parent.append(row)
 
+        model_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        model_label = Gtk.Label(label="Keyboard model")
+        model_label.set_xalign(0)
+        model_label.set_hexpand(True)
+        model_label.add_css_class("status-name")
+        model_row.append(model_label)
+        model_button = Gtk.Button(label="Choose model")
+        model_button.set_tooltip_text("Select a model from installed XKB rules")
+        model_button.add_css_class("small-button")
+        model_button.connect("clicked", self._open_keyboard_model_dialog)
+        model_row.append(model_button)
+        parent.append(model_row)
+
     def _append_maintenance_tools(self, parent: Gtk.Box) -> None:
         row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
         label = Gtk.Label(label="Maintenance")
@@ -959,6 +979,108 @@ class MistShell(Gtk.Application):
         self.keyboard_search = None
         self.keyboard_list = None
         self.keyboard_layout_rows = {}
+        return False
+
+    def _open_keyboard_model_dialog(self, _button: Gtk.Button) -> None:
+        if self.keyboard_model_dialog is not None:
+            self.keyboard_model_dialog.present()
+            return
+        try:
+            models = available_models()
+            selected_model = current_keyboard_model()
+        except KeyboardLayoutError as exc:
+            if self.error_label is not None:
+                self.error_label.set_text(str(exc))
+            return
+
+        dialog = Gtk.Dialog(title="Keyboard model", transient_for=self.quick_panel, modal=True)
+        self._apply_window_accessibility(dialog)
+        dialog.set_default_size(440, 420)
+        content = dialog.get_content_area()
+        content.set_spacing(10)
+        content.set_margin_top(16)
+        content.set_margin_bottom(16)
+        content.set_margin_start(16)
+        content.set_margin_end(16)
+        note = Gtk.Label(
+            label="Choose a model from installed XKB rules. If unsure, keep the current selection."
+        )
+        note.set_wrap(True)
+        note.set_xalign(0)
+        note.add_css_class("muted")
+        content.append(note)
+
+        search = Gtk.SearchEntry()
+        search.set_placeholder_text("Search keyboard models")
+        content.append(search)
+        model_list = Gtk.ListBox()
+        model_list.set_selection_mode(Gtk.SelectionMode.SINGLE)
+        self.keyboard_model_rows = {}
+        selected_row: Gtk.ListBoxRow | None = None
+        for model in models:
+            row = Gtk.ListBoxRow()
+            row.set_activatable(True)
+            row.set_selectable(True)
+            label = Gtk.Label(label=f"{model.name} ({model.code})")
+            label.set_xalign(0)
+            label.set_margin_top(6)
+            label.set_margin_bottom(6)
+            label.set_margin_start(8)
+            label.set_margin_end(8)
+            row.set_child(label)
+            model_list.append(row)
+            self.keyboard_model_rows[row] = model
+            if model.code == selected_model:
+                selected_row = row
+        if selected_row is not None:
+            model_list.select_row(selected_row)
+        search.connect("search-changed", self._filter_keyboard_models)
+        self.keyboard_model_search = search
+        self.keyboard_model_list = model_list
+        scroller = Gtk.ScrolledWindow()
+        scroller.set_vexpand(True)
+        scroller.set_child(model_list)
+        content.append(scroller)
+        dialog.add_button("Cancel", Gtk.ResponseType.CANCEL)
+        dialog.add_button("Apply", Gtk.ResponseType.ACCEPT)
+        dialog.connect("response", self._keyboard_model_response)
+        dialog.connect("close-request", self._keyboard_model_closed)
+        self.keyboard_model_dialog = dialog
+        dialog.present()
+        GLib.idle_add(self._focus_keyboard_model_search)
+
+    def _filter_keyboard_models(self, _entry: Gtk.SearchEntry) -> None:
+        query = self.keyboard_model_search.get_text().strip().casefold() if self.keyboard_model_search else ""
+        for row, model in self.keyboard_model_rows.items():
+            row.set_visible(
+                not query or query in model.code.casefold() or query in model.name.casefold()
+            )
+
+    def _focus_keyboard_model_search(self) -> bool:
+        if self.keyboard_model_dialog is not None and self.keyboard_model_search is not None:
+            self.keyboard_model_search.grab_focus()
+        return GLib.SOURCE_REMOVE
+
+    def _keyboard_model_response(self, dialog: Gtk.Dialog, response: int) -> None:
+        selected = self.keyboard_model_list.get_selected_row() if self.keyboard_model_list is not None else None
+        model = self.keyboard_model_rows.get(selected) if selected is not None else None
+        dialog.close()
+        if response != Gtk.ResponseType.ACCEPT:
+            return
+        if model is None:
+            if self.error_label is not None:
+                self.error_label.set_text("Select a keyboard model first.")
+            return
+        self._run_action(
+            lambda: self.services.set_keyboard_model(model.code),
+            success_message=f"Keyboard model set to {model.name}.",
+        )
+
+    def _keyboard_model_closed(self, _dialog: Gtk.Dialog) -> bool:
+        self.keyboard_model_dialog = None
+        self.keyboard_model_search = None
+        self.keyboard_model_list = None
+        self.keyboard_model_rows = {}
         return False
 
     def _open_keyboard_options_dialog(self, _button: Gtk.Button) -> None:
