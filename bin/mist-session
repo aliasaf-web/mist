@@ -45,14 +45,20 @@ polkit_pid=
 if command -v lxqt-policykit-agent >/dev/null 2>&1; then
     lxqt-policykit-agent &
     polkit_pid=$!
+else
+    printf '%s\n' 'Warning: no PolicyKit agent; desktop authorization prompts may be unavailable.' >&2
 fi
 if command -v mako >/dev/null 2>&1; then
     mako &
     mako_pid=$!
+else
+    printf '%s\n' 'Warning: Mako is not installed; notifications are unavailable.' >&2
 fi
-if command -v swayidle >/dev/null 2>&1; then
+if command -v swayidle >/dev/null 2>&1 && command -v swaylock >/dev/null 2>&1; then
     swayidle -w timeout 300 'swaylock -f' before-sleep 'swaylock -f' &
     swayidle_pid=$!
+else
+    printf '%s\n' 'Warning: swayidle or swaylock is missing; automatic and suspend-triggered locking are unavailable.' >&2
 fi
 
 cleanup() {

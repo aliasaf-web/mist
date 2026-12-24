@@ -74,6 +74,13 @@ class SessionPackagingTests(unittest.TestCase):
             self.assertIn("Mist session started", (log_dir / "session.log").read_text())
             self.assertIn("shell diagnostic", (log_dir / "session.log").read_text())
 
+    def test_session_logs_missing_lock_notification_and_authorization_helpers(self):
+        session = (ROOT / "bin/mist-session").read_text()
+        self.assertIn("Warning: no PolicyKit agent", session)
+        self.assertIn("Warning: Mako is not installed", session)
+        self.assertIn("Warning: swayidle or swaylock is missing", session)
+        self.assertIn('exec >>"$SESSION_LOG" 2>&1', session)
+
     def test_labwc_workspace_config_has_four_desktops_and_shortcuts(self):
         root = ET.parse(ROOT / "packaging/labwc/rc.xml").getroot()
         self.assertEqual(root.find("desktops").get("number"), "4")
