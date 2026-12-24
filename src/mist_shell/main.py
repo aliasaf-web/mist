@@ -36,6 +36,7 @@ from mist_shell.applications import (
     application_description,
     application_display_name,
     application_search_text,
+    first_matching_application,
     matches_application,
 )
 from mist_shell.keyboard import (
@@ -359,8 +360,9 @@ class MistShell(Gtk.Application):
         content.set_margin_end(16)
 
         search = Gtk.SearchEntry()
-        search.set_placeholder_text("Search installed apps")
+        search.set_placeholder_text("Search apps (Enter opens first match)")
         search.connect("search-changed", self._filter_apps)
+        search.connect("activate", self._launch_first_app_result)
         self.apps_search = search
         content.append(search)
 
@@ -467,6 +469,16 @@ class MistShell(Gtk.Application):
             else:
                 self.apps_empty_label.set_text("No apps match your search.")
                 self.apps_empty_label.set_visible(bool(query) and visible_count == 0)
+
+    def _launch_first_app_result(self, _entry: Gtk.SearchEntry) -> None:
+        if self.apps_search is None or self.apps_list is None:
+            return
+        rows = list(self.app_search_index)
+        index = first_matching_application(
+            [self.app_search_index[row] for row in rows], self.apps_search.get_text()
+        )
+        if index is not None:
+            self._launch_app(self.apps_list, rows[index])
 
     def _launch_app(self, _list_box: Gtk.ListBox, row: Gtk.ListBoxRow) -> None:
         app = self.app_rows.get(row)

@@ -12,6 +12,7 @@ from mist_shell.applications import (
     application_description,
     application_display_name,
     application_search_text,
+    first_matching_application,
     matches_application,
 )
 
@@ -59,6 +60,13 @@ class ApplicationSearchTests(unittest.TestCase):
         self.assertTrue(matches_application(text, "VIEWER DOCUMENT"))
         self.assertFalse(matches_application(text, "viewer spreadsheet"))
         self.assertTrue(matches_application(text, "  "))
+
+    def test_first_matching_result_supports_enter_to_launch_and_ignores_empty_query(self):
+        entries = ["calendar", "cafe document viewer", "terminal"]
+        self.assertEqual(first_matching_application(entries, "café"), 1)
+        self.assertEqual(first_matching_application(entries, "document VIEWER"), 1)
+        self.assertIsNone(first_matching_application(entries, "missing"))
+        self.assertIsNone(first_matching_application(entries, "  "))
 
     def test_search_matches_accented_names_with_or_without_diacritics(self):
         class LocalizedAppInfo:

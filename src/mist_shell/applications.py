@@ -77,3 +77,13 @@ def matches_application(search_text: str, query: str) -> bool:
     normalized_text = _search_fold(search_text)
     terms = _search_fold(query).split()
     return not terms or all(term in normalized_text for term in terms)
+
+
+def first_matching_application(search_texts: list[str], query: str) -> int | None:
+    """Return the first matching index for Enter-to-launch keyboard navigation."""
+    if not query.strip():
+        return None
+    return next(
+        (index for index, text in enumerate(search_texts) if matches_application(text, query)),
+        None,
+    )
