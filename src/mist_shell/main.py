@@ -1639,6 +1639,7 @@ class MistShell(Gtk.Application):
             "Choose",
             "Cancel",
         )
+        chooser.set_local_only(True)
         chooser.connect("response", self._certificate_selected, entry)
         chooser.show()
 

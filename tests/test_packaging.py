@@ -285,6 +285,8 @@ class SessionPackagingTests(unittest.TestCase):
         self.assertIn('"EAP-TLS (client certificate)"', shell)
         self.assertIn('"Client certificate file path"', shell)
         self.assertIn('"Private key file path"', shell)
+        self.assertIn("Gtk.FileChooserNative.new(", shell)
+        self.assertIn("chooser.set_local_only(True)", shell)
         self.assertIn('security_8021x.set_property("client-cert", client_certificate)', network)
         self.assertIn('security_8021x.set_property("private-key", private_key)', network)
 
