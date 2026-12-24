@@ -64,10 +64,15 @@ def application_search_text(app: Any) -> str:
     if callable(keywords_getter):
         try:
             keywords = keywords_getter()
+            keyword_values = (
+                [word for word in keywords if isinstance(word, str) and word.strip()]
+                if isinstance(keywords, (list, tuple))
+                else []
+            )
         except Exception:
-            keywords = None
-        if keywords:
-            values.extend(word for word in keywords if isinstance(word, str) and word.strip())
+            # Ignore malformed or non-iterable optional keyword metadata.
+            keyword_values = []
+        values.extend(keyword_values)
 
     return _search_fold(" ".join(values))
 

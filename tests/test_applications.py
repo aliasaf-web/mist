@@ -95,6 +95,31 @@ class ApplicationSearchTests(unittest.TestCase):
 
         self.assertEqual(application_search_text(BrokenAppInfo()), "safe app")
 
+    def test_malformed_keyword_values_are_ignored_without_breaking_indexing(self):
+        class StringKeywords:
+            def get_name(self):
+                return "Safe app"
+
+            def get_keywords(self):
+                return "not a keyword list"
+
+        class FailingKeywords:
+            def get_name(self):
+                return "Another app"
+
+            def get_keywords(self):
+                class BrokenList(list):
+                    def __iter__(self):
+                        yield "partial"
+                        raise RuntimeError("malformed keyword data")
+
+                return BrokenList(["ignored"])
+
+        self.assertEqual(application_search_text(StringKeywords()), "safe app")
+        failing_text = application_search_text(FailingKeywords())
+        self.assertIn("another app", failing_text)
+        self.assertNotIn("partial", failing_text)
+
     def test_launcher_label_falls_back_when_display_name_is_broken(self):
         class BrokenName:
             def get_display_name(self):
