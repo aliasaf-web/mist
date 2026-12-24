@@ -261,8 +261,8 @@ class SystemServices:
         if not state_home or not os.path.isabs(state_home):
             state_home = os.path.join(os.path.expanduser("~"), ".local", "state")
         log_path = os.path.join(state_home, "mist", "session.log")
-        if not os.path.isfile(log_path):
-            raise ServiceUnavailable("No Mist session log exists yet")
+        if os.path.islink(log_path) or not os.path.isfile(log_path):
+            raise ServiceUnavailable("No regular Mist session log exists yet")
         try:
             subprocess.Popen(
                 [foot, "-e", tail, "-n", "200", "--", log_path],

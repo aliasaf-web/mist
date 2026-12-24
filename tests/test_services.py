@@ -222,6 +222,7 @@ class SystemUtilityTests(unittest.TestCase):
                 self.services_module.shutil, "which", side_effect=lambda name, path=None: commands.get(name)
             ),
             patch.object(self.services_module.os.path, "isfile", return_value=True),
+            patch.object(self.services_module.os.path, "islink", return_value=False),
             patch.dict(self.services_module.os.environ, {"XDG_STATE_HOME": "/tmp/mist-state"}),
             patch.object(self.services_module.subprocess, "Popen") as popen,
         ):
@@ -238,9 +239,20 @@ class SystemUtilityTests(unittest.TestCase):
         with (
             patch.object(self.services_module.shutil, "which", return_value="/usr/bin/tool"),
             patch.object(self.services_module.os.path, "isfile", return_value=False),
+            patch.object(self.services_module.os.path, "islink", return_value=False),
             patch.object(self.services_module.subprocess, "Popen") as popen,
         ):
-            with self.assertRaisesRegex(self.services_module.ServiceUnavailable, "No Mist session log"):
+            with self.assertRaisesRegex(self.services_module.ServiceUnavailable, "No regular Mist session log"):
+                self.services_module.SystemServices.open_session_log()
+        popen.assert_not_called()
+
+    def test_session_log_viewer_rejects_symlinked_log(self):
+        with (
+            patch.object(self.services_module.shutil, "which", return_value="/usr/bin/tool"),
+            patch.object(self.services_module.os.path, "islink", return_value=True),
+            patch.object(self.services_module.subprocess, "Popen") as popen,
+        ):
+            with self.assertRaisesRegex(self.services_module.ServiceUnavailable, "No regular Mist session log"):
                 self.services_module.SystemServices.open_session_log()
         popen.assert_not_called()
 
