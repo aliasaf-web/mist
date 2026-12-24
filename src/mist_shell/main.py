@@ -51,7 +51,13 @@ from mist_shell.keyboard import (
     current_layouts,
     current_options,
 )
-from mist_shell.network import EthernetInterface, NetworkError, NetworkManagerController, WifiNetwork
+from mist_shell.network import (
+    EthernetInterface,
+    NetworkError,
+    NetworkManagerController,
+    WifiNetwork,
+    eap_parameters,
+)
 from mist_shell.preferences import (
     PreferenceError,
     load_clock_24_hour,
@@ -1673,14 +1679,7 @@ class MistShell(Gtk.Application):
             dialog.close()
             return
         is_secured = security_type != "open"
-        eap_choices = [
-            ("peap", "mschapv2"),
-            ("ttls", "pap"),
-            ("ttls", "mschapv2"),
-            ("tls", ""),
-        ]
-        selected_eap = min(eap_mode.get_selected(), len(eap_choices) - 1)
-        eap_method, phase2_auth = eap_choices[selected_eap]
+        eap_method, phase2_auth = eap_parameters(eap_mode.get_selected())
         identity = identity_entry.get_text()
         ca_path = ca_certificate_entry.get_text()
         client_certificate_path = client_certificate_entry.get_text()
@@ -1880,17 +1879,11 @@ class MistShell(Gtk.Application):
         )
         private_key_path = private_key_entry.get_text() if private_key_entry is not None else ""
         if network.security_type == "wpa-eap" and eap_mode is not None:
-            eap_choices = [
-                ("peap", "mschapv2"),
-                ("ttls", "pap"),
-                ("ttls", "mschapv2"),
-                ("tls", ""),
-            ]
-            selected_eap = min(eap_mode.get_selected(), len(eap_choices) - 1)
+            eap_method, phase2_auth = eap_parameters(eap_mode.get_selected())
             network = replace(
                 network,
-                eap_method=eap_choices[selected_eap][0],
-                phase2_auth=eap_choices[selected_eap][1],
+                eap_method=eap_method,
+                phase2_auth=phase2_auth,
             )
         dialog.close()
         if response == Gtk.ResponseType.ACCEPT:

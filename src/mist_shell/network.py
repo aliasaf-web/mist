@@ -19,6 +19,21 @@ class NetworkError(RuntimeError):
     """A Wi-Fi operation could not be completed."""
 
 
+_EAP_CHOICES = (
+    ("peap", "mschapv2"),
+    ("ttls", "pap"),
+    ("ttls", "mschapv2"),
+    ("tls", ""),
+)
+
+
+def eap_parameters(selected: int) -> tuple[str, str]:
+    """Return a safe default for invalid dropdown state instead of choosing TLS."""
+    if type(selected) is not int or not 0 <= selected < len(_EAP_CHOICES):
+        selected = 0
+    return _EAP_CHOICES[selected]
+
+
 @dataclass(frozen=True)
 class WifiNetwork:
     ssid: str

@@ -95,6 +95,13 @@ class _Device:
 
 
 class NetworkListTests(unittest.TestCase):
+    def test_eap_dropdown_invalid_state_falls_back_to_peap_not_tls(self):
+        self.assertEqual(self.network_module.eap_parameters(0), ("peap", "mschapv2"))
+        self.assertEqual(self.network_module.eap_parameters(3), ("tls", ""))
+        for invalid in (-1, 4, 2**32 - 1, None, "3"):
+            with self.subTest(invalid=invalid):
+                self.assertEqual(self.network_module.eap_parameters(invalid), ("peap", "mschapv2"))
+
     @classmethod
     def setUpClass(cls):
         # Debian supplies PyGObject and libnm. The test only needs tiny GI

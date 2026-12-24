@@ -289,6 +289,7 @@ class SessionPackagingTests(unittest.TestCase):
         self.assertIn("chooser.set_local_only(True)", shell)
         self.assertIn('security_8021x.set_property("client-cert", client_certificate)', network)
         self.assertIn('security_8021x.set_property("private-key", private_key)', network)
+        self.assertIn("eap_parameters(eap_mode.get_selected())", shell)
 
     def test_screen_reader_launcher_is_on_demand(self):
         shell = (ROOT / "src/mist_shell/main.py").read_text()
