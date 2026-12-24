@@ -210,6 +210,7 @@ class SessionPackagingTests(unittest.TestCase):
         self.assertIn("STATE_FILE=$STATE_DIR/install-state", installer)
         self.assertIn("prior_default_target", installer)
         self.assertIn("video_group_added", installer)
+        self.assertIn('if [ ! -e "$POLICY_RC" ] && [ ! -L "$POLICY_RC" ]; then', installer)
         self.assertIn("STATE_DIR=/var/lib/mist", uninstaller)
         self.assertIn("STATE_FILE=$STATE_DIR/install-state", uninstaller)
         self.assertIn("systemctl set-default", uninstaller)

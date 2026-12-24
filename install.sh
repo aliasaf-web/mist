@@ -115,7 +115,7 @@ trap cleanup_policy EXIT
 trap 'exit 129' HUP
 trap 'exit 130' INT
 trap 'exit 143' TERM
-if [ ! -e "$POLICY_RC" ]; then
+if [ ! -e "$POLICY_RC" ] && [ ! -L "$POLICY_RC" ]; then
     # Set the cleanup flag before touching the path so an interruption during
     # creation cannot leave a stale service-start guard behind.
     CREATED_POLICY_RC=1
