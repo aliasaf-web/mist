@@ -350,6 +350,14 @@ class SessionPackagingTests(unittest.TestCase):
         packages = (ROOT / "debian/mist-runtime-packages.txt").read_text()
         self.assertIn("\nfoot\n", packages)
 
+    def test_forgetting_saved_wifi_requires_confirmation(self):
+        shell = (ROOT / "src/mist_shell/main.py").read_text()
+        self.assertIn('title="Forget saved network?"', shell)
+        self.assertIn('dialog.add_button("Forget", Gtk.ResponseType.ACCEPT)', shell)
+        self.assertIn('dialog.add_button("Cancel", Gtk.ResponseType.CANCEL)', shell)
+        self.assertIn("self._forget_wifi_response", shell)
+        self.assertIn("self.network_manager.forget_network_async(connection_uuid", shell)
+
     def test_wifi_panel_shows_connection_name_and_status(self):
         shell = (ROOT / "src/mist_shell/main.py").read_text()
         network = (ROOT / "src/mist_shell/network.py").read_text()

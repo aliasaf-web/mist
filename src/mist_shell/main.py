@@ -1449,6 +1449,32 @@ class MistShell(Gtk.Application):
             self.saved_wifi_list.append(row)
 
     def _forget_wifi_clicked(self, _button: Gtk.Button, connection_uuid: str) -> None:
+        dialog = Gtk.Dialog(
+            title="Forget saved network?",
+            transient_for=self.saved_wifi_dialog,
+            modal=True,
+        )
+        self._apply_window_accessibility(dialog)
+        dialog.add_button("Cancel", Gtk.ResponseType.CANCEL)
+        dialog.add_button("Forget", Gtk.ResponseType.ACCEPT)
+        label = Gtk.Label(
+            label="Remove this saved Wi-Fi profile? You will need to reconnect to use this network again."
+        )
+        label.set_wrap(True)
+        label.set_margin_top(18)
+        label.set_margin_bottom(18)
+        label.set_margin_start(20)
+        label.set_margin_end(20)
+        dialog.get_content_area().append(label)
+        dialog.connect("response", self._forget_wifi_response, connection_uuid)
+        dialog.present()
+
+    def _forget_wifi_response(
+        self, dialog: Gtk.Dialog, response: int, connection_uuid: str
+    ) -> None:
+        dialog.destroy()
+        if response != Gtk.ResponseType.ACCEPT:
+            return
         if self.network_manager is None or self.saved_wifi_message is None:
             return
         self.saved_wifi_message.set_text("Removing saved network…")
