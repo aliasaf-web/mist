@@ -247,6 +247,9 @@ class SessionPackagingTests(unittest.TestCase):
         self.assertIn("self.services.toggle_microphone_mute", shell)
         self.assertIn('"@DEFAULT_AUDIO_SOURCE@"', services)
         self.assertIn("set-mute", services)
+        self.assertIn("self.microphone_scale = Gtk.Scale.new_with_range(", shell)
+        self.assertIn("self.services.set_microphone_volume(percent)", shell)
+        self.assertIn("@DEFAULT_AUDIO_SOURCE@", services[services.index("def set_microphone_volume"):])
 
     def test_mako_config_enables_bounded_history_and_do_not_disturb_mode(self):
         config = (ROOT / "config/mako/config").read_text()

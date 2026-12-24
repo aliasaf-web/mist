@@ -76,6 +76,9 @@ class MistShell(Gtk.Application):
         self.audio_scale: Gtk.Scale | None = None
         self.audio_handler_id: int | None = None
         self.audio_timer_id = 0
+        self.microphone_scale: Gtk.Scale | None = None
+        self.microphone_handler_id: int | None = None
+        self.microphone_timer_id = 0
         self.large_text_enabled = load_large_text()
         self.clock_24_hour = load_clock_24_hour()
         self.high_contrast_enabled = load_high_contrast()
@@ -1645,9 +1648,10 @@ class MistShell(Gtk.Application):
         return GLib.SOURCE_REMOVE
 
     def _append_microphone_row(self, parent: Gtk.Box) -> None:
-        row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
-        row.add_css_class("status-row")
+        section = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+        section.add_css_class("status-row")
 
+        row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
         label = Gtk.Label(label="Microphone")
         label.set_xalign(0)
         label.set_hexpand(True)
@@ -1666,7 +1670,35 @@ class MistShell(Gtk.Application):
         mute_button.connect("clicked", self._toggle_microphone_mute)
         self.action_buttons["microphone"] = mute_button
         row.append(mute_button)
-        parent.append(row)
+        section.append(row)
+
+        self.microphone_scale = Gtk.Scale.new_with_range(
+            Gtk.Orientation.HORIZONTAL, 0.0, 150.0, 1.0
+        )
+        self.microphone_scale.set_draw_value(False)
+        self.microphone_scale.set_sensitive(False)
+        self.microphone_scale.set_tooltip_text("Set default microphone input level")
+        self.microphone_handler_id = self.microphone_scale.connect(
+            "value-changed", self._microphone_changed
+        )
+        section.append(self.microphone_scale)
+        parent.append(section)
+
+    def _microphone_changed(self, scale: Gtk.Scale) -> None:
+        percent = round(scale.get_value())
+        microphone_label = self.status_labels.get("microphone")
+        if microphone_label is not None:
+            microphone_label.set_text(f"Setting {percent}%…")
+        if self.microphone_timer_id:
+            GLib.source_remove(self.microphone_timer_id)
+        self.microphone_timer_id = GLib.timeout_add(
+            180, self._apply_microphone_volume, percent
+        )
+
+    def _apply_microphone_volume(self, percent: int) -> bool:
+        self.microphone_timer_id = 0
+        self._run_action(lambda: self.services.set_microphone_volume(percent))
+        return GLib.SOURCE_REMOVE
 
     def _append_session_controls(self, parent: Gtk.Box) -> None:
         grid = Gtk.Grid()
@@ -1868,9 +1900,18 @@ class MistShell(Gtk.Application):
                 "microphone", f"{'Muted · ' if microphone.muted else ''}{microphone.percent}%"
             )
             self._set_button("microphone", "Unmute" if microphone.muted else "Mute", True)
+            if self.microphone_scale is not None:
+                if self.microphone_handler_id is not None:
+                    self.microphone_scale.handler_block(self.microphone_handler_id)
+                self.microphone_scale.set_value(float(microphone.percent))
+                if self.microphone_handler_id is not None:
+                    self.microphone_scale.handler_unblock(self.microphone_handler_id)
+                self.microphone_scale.set_sensitive(not self._action_running)
         else:
             self._set_status("microphone", "Unavailable")
             self._set_button("microphone", "Mute", False)
+            if self.microphone_scale is not None:
+                self.microphone_scale.set_sensitive(False)
 
         if self.error_label is not None and self.error_label.get_text().startswith("Could not"):
             self.error_label.set_text("")
@@ -1899,6 +1940,8 @@ class MistShell(Gtk.Application):
             self.brightness_scale.set_sensitive(False)
         if self.audio_scale is not None:
             self.audio_scale.set_sensitive(False)
+        if self.microphone_scale is not None:
+            self.microphone_scale.set_sensitive(False)
 
         def worker() -> None:
             error = ""
