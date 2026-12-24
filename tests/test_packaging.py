@@ -299,6 +299,16 @@ class SessionPackagingTests(unittest.TestCase):
         self.assertIn("self.services.set_keyboard_layout(layout, variant, options)", shell)
         self.assertIn('"$REPO_ROOT/src/mist_shell/keyboard.py" /usr/lib/mist/mist_shell/keyboard.py', (ROOT / "install.sh").read_text())
 
+    def test_quick_panel_exposes_nonblocking_cached_update_status(self):
+        shell = (ROOT / "src/mist_shell/main.py").read_text()
+        self.assertIn('Gtk.Label(label="APT updates: checking…")', shell)
+        self.assertIn('Gtk.Button(label="Recheck")', shell)
+        self.assertIn("GLib.timeout_add_seconds(1800, self._refresh_update_status)", shell)
+        self.assertIn("threading.Thread(target=check, daemon=True, name=\"mist-update-status\")", shell)
+        self.assertIn("package_update_finding()", shell)
+        self.assertIn('summary = "APT updates: review status"', shell)
+        self.assertIn("self.update_status_label.set_tooltip_text(finding.detail)", shell)
+
     def test_system_updates_require_confirmation_and_use_interactive_apt(self):
         shell = (ROOT / "src/mist_shell/main.py").read_text()
         services = (ROOT / "src/mist_shell/services.py").read_text()

@@ -137,7 +137,7 @@ Enabled: no
             patch.object(doctor.shutil, "which", return_value="/usr/bin/apt-get"),
             patch.object(doctor.subprocess, "run", return_value=simulated) as run,
         ):
-            finding = doctor._package_update_finding(self.root, now=now)
+            finding = doctor.package_update_finding(self.root, now=now)
 
         self.assertEqual(finding.status, "WARN")
         self.assertIn("2 package upgrade(s)", finding.detail)
@@ -156,7 +156,7 @@ Enabled: no
             patch.object(doctor.shutil, "which", return_value="/usr/bin/apt-get"),
             patch.object(doctor.subprocess, "run", return_value=simulated),
         ):
-            finding = doctor._package_update_finding(self.root, now=now)
+            finding = doctor.package_update_finding(self.root, now=now)
 
         self.assertEqual(finding.status, "PASS")
         self.assertIn("No package upgrades appear", finding.detail)
@@ -172,7 +172,7 @@ Enabled: no
             patch.object(doctor.shutil, "which", return_value="/usr/bin/apt-get"),
             patch.object(doctor.subprocess, "run", return_value=simulated),
         ):
-            finding = doctor._package_update_finding(self.root, now=now)
+            finding = doctor.package_update_finding(self.root, now=now)
 
         self.assertEqual(finding.status, "WARN")
         self.assertIn("metadata may be stale", finding.detail)
@@ -183,7 +183,7 @@ Enabled: no
             patch.object(doctor.shutil, "which", return_value="/usr/bin/apt-get"),
             patch.object(doctor.subprocess, "run") as run,
         ):
-            finding = doctor._package_update_finding(self.root, now=1_700_000_000.0)
+            finding = doctor.package_update_finding(self.root, now=1_700_000_000.0)
 
         self.assertEqual(finding.status, "WARN")
         self.assertIn("update status is unknown", finding.detail)

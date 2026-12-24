@@ -30,6 +30,7 @@ except (ImportError, ValueError, OSError) as exc:
     )
     raise SystemExit(1) from exc
 
+from mist_shell.doctor import Finding, package_update_finding
 from mist_shell.applications import (
     application_description,
     application_display_name,
@@ -118,6 +119,8 @@ class MistShell(Gtk.Application):
         self.apps_empty_label: Gtk.Label | None = None
         self.app_rows: dict[Gtk.ListBoxRow, Gio.AppInfo] = {}
         self.app_search_index: dict[Gtk.ListBoxRow, str] = {}
+        self.update_status_label: Gtk.Label | None = None
+        self._update_check_running = False
         self.services = SystemServices()
         self._snapshot: dict[str, object | None] = {}
         self._refreshing = False
@@ -137,6 +140,8 @@ class MistShell(Gtk.Application):
         GLib.timeout_add_seconds(20, self._update_clock)
         GLib.timeout_add_seconds(5, self._refresh_status)
         self._refresh_status()
+        GLib.timeout_add_seconds(1800, self._refresh_update_status)
+        self._refresh_update_status()
         self.panel.present()
 
     def _load_styles(self) -> None:
@@ -763,6 +768,52 @@ class MistShell(Gtk.Application):
         log_button.connect("clicked", self._open_session_log)
         row.append(log_button)
         parent.append(row)
+
+        status_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        self.update_status_label = Gtk.Label(label="APT updates: checking…")
+        self.update_status_label.set_xalign(0)
+        self.update_status_label.set_hexpand(True)
+        self.update_status_label.set_tooltip_text(
+            "Reads cached package indexes only. Rechecking does not contact repositories or install updates."
+        )
+        self.update_status_label.add_css_class("muted")
+        status_row.append(self.update_status_label)
+        recheck_button = Gtk.Button(label="Recheck")
+        recheck_button.set_tooltip_text("Re-evaluate packages from local APT indexes; does not refresh them")
+        recheck_button.add_css_class("small-button")
+        recheck_button.connect("clicked", self._refresh_update_status)
+        status_row.append(recheck_button)
+        parent.append(status_row)
+
+    def _refresh_update_status(self, *_args) -> bool:
+        if self._update_check_running:
+            return True
+        self._update_check_running = True
+        if self.update_status_label is not None:
+            self.update_status_label.set_text("APT updates: checking…")
+
+        def check() -> None:
+            try:
+                finding = package_update_finding()
+            except Exception as exc:
+                finding = Finding("software", "APT package updates", "WARN", f"Could not check cached update status: {exc}")
+            GLib.idle_add(self._apply_update_status, finding)
+
+        threading.Thread(target=check, daemon=True, name="mist-update-status").start()
+        return True
+
+    def _apply_update_status(self, finding: Finding) -> bool:
+        self._update_check_running = False
+        if self.update_status_label is not None:
+            if finding.status == "PASS":
+                summary = "APT updates: none listed"
+            elif finding.status == "WARN":
+                summary = "APT updates: review status"
+            else:
+                summary = "APT updates: unavailable"
+            self.update_status_label.set_text(summary)
+            self.update_status_label.set_tooltip_text(finding.detail)
+        return GLib.SOURCE_REMOVE
 
     def _confirm_system_updates(self, _button: Gtk.Button) -> None:
         dialog = Gtk.Dialog(

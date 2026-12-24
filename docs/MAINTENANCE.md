@@ -2,7 +2,7 @@
 
 ## Review and install package updates
 
-Mist's **System updates** control opens a terminal for Debian's package manager. It runs:
+Mist's **System updates** control opens a terminal for Debian's package manager. The quick panel also shows a cached update summary and a **Recheck** action; rechecking is local-only and never contacts repositories or installs packages. It runs:
 
 ```sh
 sudo apt update && sudo apt upgrade

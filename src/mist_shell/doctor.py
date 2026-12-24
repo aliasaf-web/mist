@@ -120,7 +120,7 @@ def _apt_index_timestamp(root: Path) -> float | None:
     return min(timestamps) if timestamps else None
 
 
-def _package_update_finding(root: Path = Path("/"), now: float | None = None) -> Finding:
+def package_update_finding(root: Path = Path("/"), now: float | None = None) -> Finding:
     """Report upgrades from cached APT indexes without refreshing or installing anything."""
     apt_get = shutil.which("apt-get", path="/usr/bin:/bin")
     if not apt_get:
@@ -330,7 +330,7 @@ def collect_report(
         "No active Debian security suite was detected in APT source files; verify the target system's security update configuration.",
     ))
     if root == Path("/"):
-        findings.append(_package_update_finding(root))
+        findings.append(package_update_finding(root))
     else:
         findings.append(Finding(
             "software", "APT package updates", "INFO",
