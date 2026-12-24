@@ -34,7 +34,7 @@ Before considering a system installation, boot a Debian 13 live environment and 
 ./bin/mist-doctor --json
 ```
 
-This inventories the live kernel's view of graphics, network, battery, Bluetooth, backlight, audio, and input devices, plus session/software state. `ABSENT` means the live kernel did not expose that class; it can be expected for optional hardware such as a battery on a desktop. `PRESENT` does not prove the feature works. Save the output and use it to prioritize interactive tests. The report does not install Mist or change the system.
+This inventories the live kernel's view of graphics, network, battery, Bluetooth, backlight, audio, and input devices, plus session/software state. It also simulates package upgrades against locally cached APT indexes; that result may be stale, and the report does not refresh indexes or install packages. `ABSENT` means the live kernel did not expose that class; it can be expected for optional hardware such as a battery on a desktop. `PRESENT` does not prove the feature works. Save the output and use it to prioritize interactive tests. The report does not install Mist or change the system.
 
 ## First-boot checks
 

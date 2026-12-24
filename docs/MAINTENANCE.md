@@ -12,7 +12,7 @@ The terminal asks for administrator authorization, displays the proposed package
 
 If the desktop control is unavailable, open the installed terminal from Apps and run the commands above. If `sudo` is not configured for the account, use an administrator-approved maintenance procedure rather than changing privilege settings just to make the button work.
 
-Updates to the kernel or core session packages may require a restart. Save your work and restart when appropriate. Mist does not yet report pending-update status or set an automatic update/reboot policy.
+Updates to the kernel or core session packages may require a restart. Save your work and restart when appropriate. `mist-doctor` reports packages that appear upgradeable using APT's local metadata and warns when that metadata is absent or over seven days old. It does not contact repositories or install anything, so use the System updates control to refresh indexes and review the actual proposals. Mist does not set an automatic update or reboot policy.
 
 ## Troubleshooting and recovery
 

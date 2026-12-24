@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import os
 import sys
 import tempfile
+import types
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -55,6 +57,8 @@ class CompatibilityReportTests(unittest.TestCase):
         self.assertEqual(keyed[("software", "System update authorization")].status, "INFO")
         self.assertIn("verify that this user is authorized", keyed[("software", "System update authorization")].detail)
         self.assertEqual(keyed[("software", "APT security repository")].status, "WARN")
+        self.assertEqual(keyed[("software", "APT package updates")].status, "INFO")
+        self.assertIn("alternate filesystem root", keyed[("software", "APT package updates")].detail)
 
     def test_report_detects_present_and_absent_optional_hardware(self):
         wifi = self.make("sys/class/net/wlp1s0/wireless")
@@ -119,6 +123,71 @@ Enabled: no
             findings = doctor.collect_report(root=self.root, environ={})
         security = next(item for item in findings if item.name == "APT security repository")
         self.assertEqual(security.status, "INFO")
+
+    def test_read_only_apt_simulation_reports_upgradeable_packages_from_fresh_indexes(self):
+        now = 1_700_000_000.0
+        release_index = self.make("var/lib/apt/lists/deb.example_dists_trixie_InRelease", "signed metadata")
+        os.utime(release_index, (now - 60, now - 60))
+        simulated = types.SimpleNamespace(
+            returncode=0,
+            stdout="Inst browser [1.0] (1.1 stable)\nInst kernel [6.1] (6.2 stable)\n",
+            stderr="",
+        )
+        with (
+            patch.object(doctor.shutil, "which", return_value="/usr/bin/apt-get"),
+            patch.object(doctor.subprocess, "run", return_value=simulated) as run,
+        ):
+            finding = doctor._package_update_finding(self.root, now=now)
+
+        self.assertEqual(finding.status, "WARN")
+        self.assertIn("2 package upgrade(s)", finding.detail)
+        self.assertIn("browser, kernel", finding.detail)
+        self.assertIn("read-only simulation", finding.detail)
+        self.assertEqual(run.call_args.args[0], ["/usr/bin/apt-get", "-s", "upgrade"])
+        self.assertEqual(run.call_args.kwargs["timeout"], 20)
+        self.assertEqual(run.call_args.kwargs["env"]["LC_ALL"], "C")
+
+    def test_fresh_apt_indexes_with_no_simulated_upgrades_report_clear_status(self):
+        now = 1_700_000_000.0
+        release_index = self.make("var/lib/apt/lists/deb.example_dists_trixie_InRelease", "signed metadata")
+        os.utime(release_index, (now - 60, now - 60))
+        simulated = types.SimpleNamespace(returncode=0, stdout="0 upgraded, 0 newly installed.\n", stderr="")
+        with (
+            patch.object(doctor.shutil, "which", return_value="/usr/bin/apt-get"),
+            patch.object(doctor.subprocess, "run", return_value=simulated),
+        ):
+            finding = doctor._package_update_finding(self.root, now=now)
+
+        self.assertEqual(finding.status, "PASS")
+        self.assertIn("No package upgrades appear", finding.detail)
+        self.assertIn("less than one day old", finding.detail)
+
+    def test_stale_apt_indexes_cannot_report_no_upgrades_as_a_clear_status(self):
+        now = 1_700_000_000.0
+        release_index = self.make("var/lib/apt/lists/deb.example_dists_trixie_InRelease", "signed metadata")
+        old_timestamp = now - 10 * 24 * 60 * 60
+        os.utime(release_index, (old_timestamp, old_timestamp))
+        simulated = types.SimpleNamespace(returncode=0, stdout="0 upgraded, 0 newly installed.\n", stderr="")
+        with (
+            patch.object(doctor.shutil, "which", return_value="/usr/bin/apt-get"),
+            patch.object(doctor.subprocess, "run", return_value=simulated),
+        ):
+            finding = doctor._package_update_finding(self.root, now=now)
+
+        self.assertEqual(finding.status, "WARN")
+        self.assertIn("metadata may be stale", finding.detail)
+        self.assertIn("10 days old", finding.detail)
+
+    def test_missing_apt_indexes_produce_unknown_update_status_without_running_apt(self):
+        with (
+            patch.object(doctor.shutil, "which", return_value="/usr/bin/apt-get"),
+            patch.object(doctor.subprocess, "run") as run,
+        ):
+            finding = doctor._package_update_finding(self.root, now=1_700_000_000.0)
+
+        self.assertEqual(finding.status, "WARN")
+        self.assertIn("update status is unknown", finding.detail)
+        run.assert_not_called()
 
     def test_report_does_not_treat_source_only_entry_as_binary_updates(self):
         self.make(

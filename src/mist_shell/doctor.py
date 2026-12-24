@@ -8,6 +8,8 @@ import os
 import platform
 import re
 import shutil
+import subprocess
+import time
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Mapping
@@ -19,6 +21,9 @@ class Finding:
     name: str
     status: str
     detail: str
+
+
+APT_INDEX_MAX_AGE_SECONDS = 7 * 24 * 60 * 60
 
 
 def _read_text(path: Path) -> str:
@@ -97,6 +102,89 @@ def _has_active_security_source(root: Path) -> bool:
         if any(security_pattern.search(candidate) for candidate in candidates):
             return True
     return False
+
+
+def _apt_index_timestamp(root: Path) -> float | None:
+    """Return the oldest local APT Release index timestamp for conservative freshness."""
+    timestamps: list[float] = []
+    lists_directory = root / "var/lib/apt/lists"
+    try:
+        for item in lists_directory.iterdir():
+            if item.is_file() and (item.name.endswith("InRelease") or item.name.endswith("Release")):
+                try:
+                    timestamps.append(item.stat().st_mtime)
+                except OSError:
+                    continue
+    except OSError:
+        pass
+    return min(timestamps) if timestamps else None
+
+
+def _package_update_finding(root: Path = Path("/"), now: float | None = None) -> Finding:
+    """Report upgrades from cached APT indexes without refreshing or installing anything."""
+    apt_get = shutil.which("apt-get", path="/usr/bin:/bin")
+    if not apt_get:
+        return Finding("software", "APT package updates", "INFO", "apt-get is not installed; update status was not checked.")
+
+    index_timestamp = _apt_index_timestamp(root)
+    if index_timestamp is None:
+        return Finding(
+            "software", "APT package updates", "WARN",
+            "No local APT Release metadata was found; update status is unknown. Open System updates to refresh package indexes.",
+        )
+
+    current_time = time.time() if now is None else now
+    age_seconds = current_time - index_timestamp
+    stale = age_seconds < 0 or age_seconds > APT_INDEX_MAX_AGE_SECONDS
+    if age_seconds < 0:
+        age_note = "The oldest local APT Release metadata has a future timestamp."
+    elif age_seconds < 24 * 60 * 60:
+        age_note = "The oldest local APT Release metadata is less than one day old."
+    else:
+        age_note = f"The oldest local APT Release metadata is {int(age_seconds // (24 * 60 * 60))} days old."
+
+    try:
+        result = subprocess.run(
+            [apt_get, "-s", "upgrade"],
+            check=False,
+            capture_output=True,
+            text=True,
+            timeout=20,
+            env={**os.environ, "PATH": "/usr/bin:/bin", "LC_ALL": "C"},
+        )
+    except (OSError, subprocess.SubprocessError):
+        return Finding(
+            "software", "APT package updates", "WARN",
+            f"Could not simulate an upgrade with the local package data. {age_note} Run System updates to refresh and inspect packages.",
+        )
+
+    if result.returncode != 0:
+        return Finding(
+            "software", "APT package updates", "WARN",
+            f"APT could not simulate an upgrade with the local package data. {age_note} Run System updates to refresh and inspect packages.",
+        )
+
+    package_names = [
+        match.group(1)
+        for line in result.stdout.splitlines()
+        if (match := re.match(r"^Inst\s+(\S+)", line))
+    ]
+    count = len(package_names)
+    if count:
+        sample = ", ".join(package_names[:5])
+        if count > 5:
+            sample += ", …"
+        detail = f"{count} package upgrade(s) appear in a read-only simulation ({sample}). {age_note} Refresh and review updates before installing."
+        return Finding("software", "APT package updates", "WARN", detail)
+    if stale:
+        return Finding(
+            "software", "APT package updates", "WARN",
+            f"No upgrades appear in a read-only simulation, but cached package metadata may be stale. {age_note} Open System updates to refresh it.",
+        )
+    return Finding(
+        "software", "APT package updates", "PASS",
+        f"No package upgrades appear in a read-only simulation using current cached metadata. {age_note}",
+    )
 
 
 def _sysfs_names(path: Path) -> list[str]:
@@ -241,6 +329,13 @@ def collect_report(
         if security_source else
         "No active Debian security suite was detected in APT source files; verify the target system's security update configuration.",
     ))
+    if root == Path("/"):
+        findings.append(_package_update_finding(root))
+    else:
+        findings.append(Finding(
+            "software", "APT package updates", "INFO",
+            "Not checked because this report is examining an alternate filesystem root, not the running package state.",
+        ))
 
     findings.extend(_hardware_findings(root))
     findings.append(Finding(

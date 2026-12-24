@@ -42,7 +42,7 @@ Before any system installation, run the read-only compatibility report from a De
 ./bin/mist-doctor --json
 ```
 
-It reports kernel-visible hardware, missing helper commands, and whether an active APT security source appears configured (not whether it is valid or current). An `ABSENT` optional device is not a failure for machines that do not have that device; a `PRESENT` result is not proof that its driver or controls work. Mist's goal is broad Debian 13 compatibility with graceful fallback for hardware-specific features, not a guarantee for every computer ever made.
+It reports kernel-visible hardware, missing helper commands, whether an active APT security source appears configured, and a read-only simulation of upgradeable packages from the local APT cache. The update estimate warns if cached Release metadata is missing or older than seven days; it never refreshes package indexes or installs updates. An `ABSENT` optional device is not a failure for machines that do not have that device; a `PRESENT` result is not proof that its driver or controls work. Mist's goal is broad Debian 13 compatibility with graceful fallback for hardware-specific features, not a guarantee for every computer ever made.
 
 For development, run the unit tests with Python's standard library:
 
