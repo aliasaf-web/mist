@@ -88,6 +88,16 @@ user_record=$(getent passwd "$target_user" || true)
 current_home=$(printf '%s\n' "$user_record" | cut -d: -f6)
 [ "$current_home" = "$home_dir" ] || fail "The user's home directory changed since installation; review it manually."
 
+for destination in /etc/greetd/config.toml /etc/greetd/mist-wayland.pam_env.conf /etc/pam.d/mist-wayland; do
+    if [ -e "$destination" ] && [ ! -f "$destination" ] && [ ! -L "$destination" ]; then
+        fail "Refusing to restore over a non-file system config: $destination"
+    fi
+    backup="$destination.pre-mist.$backup_suffix"
+    if [ -L "$backup" ] || { [ -e "$backup" ] && [ ! -f "$backup" ]; }; then
+        fail "Refusing to restore from a non-regular backup: $backup"
+    fi
+done
+
 systemctl disable --now greetd.service 2>/dev/null || true
 
 restore_config() {

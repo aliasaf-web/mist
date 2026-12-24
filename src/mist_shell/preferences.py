@@ -48,6 +48,28 @@ def load_clock_24_hour(config_home: Path | None = None) -> bool:
     return value if isinstance(value, bool) else True
 
 
+def _read_preferences_for_update(config_home: Path | None = None) -> dict[str, Any]:
+    """Refuse to overwrite unreadable or malformed settings during an update."""
+    path = _config_directory(config_home) / "preferences.json"
+    if path.is_symlink():
+        raise PreferenceError("Refusing to update a symlinked preferences file")
+    if path.exists() and not path.is_file():
+        raise PreferenceError("Existing preferences path is not a regular file; file was left unchanged")
+    try:
+        content = path.read_text(encoding="utf-8")
+    except FileNotFoundError:
+        return {}
+    except (OSError, UnicodeError) as exc:
+        raise PreferenceError(f"Could not read existing preferences: {exc}") from exc
+    try:
+        preferences = json.loads(content)
+    except json.JSONDecodeError as exc:
+        raise PreferenceError("Existing preferences are malformed; file was left unchanged") from exc
+    if not isinstance(preferences, dict):
+        raise PreferenceError("Existing preferences are not an object; file was left unchanged")
+    return preferences
+
+
 def _save_boolean(name: str, enabled: bool, config_home: Path | None = None) -> None:
     if not isinstance(enabled, bool):
         raise ValueError(f"{name} must be a boolean")
@@ -55,7 +77,7 @@ def _save_boolean(name: str, enabled: bool, config_home: Path | None = None) -> 
     temporary_path: str | None = None
     try:
         directory.mkdir(mode=0o700, parents=True, exist_ok=True)
-        preferences = _read_preferences(config_home)
+        preferences = _read_preferences_for_update(config_home)
         preferences[name] = enabled
         descriptor, temporary_path = tempfile.mkstemp(prefix=".preferences-", dir=directory)
         os.fchmod(descriptor, 0o600)

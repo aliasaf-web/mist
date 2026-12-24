@@ -291,6 +291,21 @@ class KeyboardLayoutTests(unittest.TestCase):
                 save_layout("gb", config_home, rules)
             self.assertEqual(target.read_text(encoding="utf-8"), "XKB_DEFAULT_LAYOUT=us\n")
 
+    def test_refuses_to_write_through_symlinked_labwc_directory(self):
+        with tempfile.TemporaryDirectory() as directory:
+            config_home = Path(directory)
+            rules = config_home / "evdev.lst"
+            rules.write_text(RULES, encoding="utf-8")
+            real_directory = config_home / "linked-labwc"
+            real_directory.mkdir()
+            environment = real_directory / "environment"
+            environment.write_text("XKB_DEFAULT_LAYOUT=us\n", encoding="utf-8")
+            (config_home / "labwc").symlink_to(real_directory, target_is_directory=True)
+
+            with self.assertRaisesRegex(KeyboardLayoutError, "symlinked labwc configuration directory"):
+                save_layout("gb", config_home, rules)
+            self.assertEqual(environment.read_text(encoding="utf-8"), "XKB_DEFAULT_LAYOUT=us\n")
+
     def test_unreadable_or_empty_layout_list_is_reported(self):
         with tempfile.TemporaryDirectory() as directory:
             empty_rules = Path(directory) / "empty.lst"

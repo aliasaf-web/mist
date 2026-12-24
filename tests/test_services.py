@@ -450,8 +450,9 @@ class SystemUtilityTests(unittest.TestCase):
         with patch.object(self.services_module.SystemServices, "_run_brightnessctl") as run:
             self.services_module.SystemServices().set_brightness(72)
             run.assert_called_once_with("-c", "backlight", "set", "72%")
-            with self.assertRaises(ValueError):
-                self.services_module.SystemServices().set_brightness(0)
+            for invalid in (0, 101, True, 50.5, "75"):
+                with self.subTest(invalid=invalid), self.assertRaises(ValueError):
+                    self.services_module.SystemServices().set_brightness(invalid)
 
 
 if __name__ == "__main__":

@@ -1448,13 +1448,17 @@ class MistShell(Gtk.Application):
             line.append(label)
             forget_button = Gtk.Button(label="Forget")
             forget_button.add_css_class("small-button")
-            forget_button.set_tooltip_text(f"Remove saved profile: {network.connection_id}")
-            forget_button.connect("clicked", self._forget_wifi_clicked, network.uuid)
+            forget_button.set_tooltip_text("Remove this saved Wi-Fi profile")
+            forget_button.connect(
+                "clicked", self._forget_wifi_clicked, network.uuid, network.ssid
+            )
             line.append(forget_button)
             row.set_child(line)
             self.saved_wifi_list.append(row)
 
-    def _forget_wifi_clicked(self, _button: Gtk.Button, connection_uuid: str) -> None:
+    def _forget_wifi_clicked(
+        self, _button: Gtk.Button, connection_uuid: str, ssid: str
+    ) -> None:
         dialog = Gtk.Dialog(
             title="Forget saved network?",
             transient_for=self.saved_wifi_dialog,
@@ -1464,7 +1468,9 @@ class MistShell(Gtk.Application):
         dialog.add_button("Cancel", Gtk.ResponseType.CANCEL)
         dialog.add_button("Forget", Gtk.ResponseType.ACCEPT)
         label = Gtk.Label(
-            label="Remove this saved Wi-Fi profile? You will need to reconnect to use this network again."
+            label=(
+                f"Forget {ssid}? You will need to reconnect to use this network again."
+            )
         )
         label.set_wrap(True)
         label.set_margin_top(18)

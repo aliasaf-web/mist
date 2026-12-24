@@ -223,6 +223,8 @@ class SessionPackagingTests(unittest.TestCase):
         self.assertIn("systemctl set-default", uninstaller)
         self.assertIn("Run interactively or pass --yes", uninstaller)
         self.assertIn("Debian packages were left installed", uninstaller)
+        self.assertIn("Refusing to restore over a non-file system config", uninstaller)
+        self.assertIn("Refusing to restore from a non-regular backup", uninstaller)
         self.assertNotIn("apt-get remove", uninstaller)
         for match in re.finditer(
             r'"\$REPO_ROOT/src/mist_shell/([^\"]+)"\s+(/usr/lib/mist/mist_shell/[^\s]+)',
@@ -359,6 +361,8 @@ class SessionPackagingTests(unittest.TestCase):
         self.assertIn('dialog.add_button("Forget", Gtk.ResponseType.ACCEPT)', shell)
         self.assertIn('dialog.add_button("Cancel", Gtk.ResponseType.CANCEL)', shell)
         self.assertIn("self._forget_wifi_response", shell)
+        self.assertIn('"clicked", self._forget_wifi_clicked, network.uuid, network.ssid', shell)
+        self.assertIn("f\"Forget {ssid}?", shell)
         self.assertIn("self.network_manager.forget_network_async(connection_uuid", shell)
 
     def test_wifi_panel_shows_connection_name_and_status(self):

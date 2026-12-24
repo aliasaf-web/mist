@@ -73,6 +73,29 @@ class AccessibilityPreferenceTests(unittest.TestCase):
             self.assertFalse(load_high_contrast(config_home))
             self.assertTrue(load_large_text(config_home))
 
+    def test_malformed_preferences_are_not_overwritten(self):
+        with tempfile.TemporaryDirectory() as directory:
+            config_home = Path(directory)
+            preference_file = config_home / "mist/preferences.json"
+            preference_file.parent.mkdir()
+            original = "{incomplete"
+            preference_file.write_text(original, encoding="utf-8")
+            with self.assertRaisesRegex(PreferenceError, "malformed"):
+                save_large_text(True, config_home)
+            self.assertEqual(preference_file.read_text(encoding="utf-8"), original)
+
+    def test_preferences_symlink_is_refused_without_modifying_its_target(self):
+        with tempfile.TemporaryDirectory() as directory:
+            config_home = Path(directory)
+            preference_file = config_home / "mist/preferences.json"
+            preference_file.parent.mkdir()
+            target = config_home / "other.json"
+            target.write_text('{"clock_24_hour": false}\n', encoding="utf-8")
+            preference_file.symlink_to(target)
+            with self.assertRaisesRegex(PreferenceError, "symlinked"):
+                save_large_text(True, config_home)
+            self.assertEqual(target.read_text(encoding="utf-8"), '{"clock_24_hour": false}\n')
+
     def test_only_boolean_values_can_be_saved(self):
         with tempfile.TemporaryDirectory() as directory:
             with self.assertRaises(ValueError):

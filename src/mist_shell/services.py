@@ -405,8 +405,8 @@ class SystemServices:
         return BrightnessStatus(percent=percent, device=fields[0].strip())
 
     def set_brightness(self, percent: int) -> None:
-        if not 5 <= percent <= 100:
-            raise ValueError("Brightness must be between 5 and 100 percent")
+        if isinstance(percent, bool) or not isinstance(percent, int) or not 5 <= percent <= 100:
+            raise ValueError("Brightness must be an integer between 5 and 100 percent")
         self._run_brightnessctl("-c", "backlight", "set", f"{percent}%")
 
     @staticmethod

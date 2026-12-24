@@ -249,6 +249,8 @@ def save_layouts(
 
     labwc_directory = _config_home(config_home) / "labwc"
     environment_file = labwc_directory / "environment"
+    if labwc_directory.is_symlink():
+        raise KeyboardLayoutError("Refusing to modify a symlinked labwc configuration directory")
     if environment_file.is_symlink():
         raise KeyboardLayoutError("Refusing to replace a symlinked labwc environment file")
 
